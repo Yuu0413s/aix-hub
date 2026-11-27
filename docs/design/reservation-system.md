@@ -166,6 +166,17 @@
   - 行が無い日（4週間より先など）は、休止なら `closed` の行を（枠は作らない）、再開なら `open` の行と時間割どおりの枠を作る
   - 休止と同時に予約されても休止日の開始前の枠に予約が残らないよう、予約の INSERT は開催日の行に共有ロック（`FOR SHARE`）を掛ける
   - 開催日の管理の画面は、月ごとにその月の金曜をすべて並べる（行の無い日は「未作成」）。休止は理由の入力 → 確認ダイアログ（予約が消えることを書く）の順で、結果に消した予約の件数を出す。理由の変更も休止と同じ値を送るため、画面が古く、ほかの管理者が開催日に戻していた場合に備えて、確認ダイアログに予約が消えることを書く
+- 管理画面・学年暦から休止日（2026-11-27, Issue #52 で決定）
+  - admin が学年暦のファイル（PDF・JPEG・PNG、10MB まで）を読み込むと、Worker が Gemini で読み取り、授業の無い金曜を休止の候補として返す。読み込んだだけでは休止にならず、admin が確定して初めて休止になる
+  - ファイルはどこにも保存しない。Workers は無料プラン（CPU 時間 10ms）のため、ファイルを base64 にして JSON に埋めず、Gemini の Files API に受け取ったバイト列のまま送ってから読ませる。読み取りが終わったら（失敗しても）すぐに Files API から消す。消し損ねても Google 側で 48 時間後に消える
+  - Gemini は SDK を入れず、`fetch` で REST API（generateContent）を直接呼ぶ。モデル名は `wrangler.jsonc` の `GEMINI_MODEL`、API キーは secret の `GEMINI_API_KEY`（無ければ読み込みの API だけが `503`）
+  - Gemini に送るのはファイルと固定の指示文だけ（利用者の名前・メール・今日の日付などは送らない。無料枠では送った内容が Google の改善に使われうるため）
+  - Gemini には年度内のすべての金曜を、授業週の印（「Ⅲ-⑤」など）の有無と行事名つきで答えさせる。答えはそのまま使わず、サーバーで「実在する日付・金曜・年度内（4/1〜翌年 3/31）・今日（日本時間）以降」の日だけを残し、印の無い日を候補にする。同じ日付が2回あれば1つにまとめ、片方にでも印があれば候補にしない（授業のある日を休止にすると予約が消えるため）
+  - 理由は行事名をそのまま使い、2つあれば「・」でつなぐ。無ければ「授業期間外」。改行・見えない文字は空白にし、100文字を超えた分は切る（確定のときに休止理由の検証で `400` にならないように）
+  - 候補ごとに、種類（休止でない日 / 同じ理由で休止済み / 違う理由で休止済み）・今の理由・確定すると消える予約（開始前の枠の予約）の件数を返す。候補は DB にもブラウザにも保存しない
+  - 確定は、選んだ日（60日まで）を1回の `db.batch` でまとめて休止にする。各日は1日ずつの休止と同じ扱いで、休止の SQL も同じものを使う。1日でも今日より前の日があれば、どの日も変えずに `409 SEMINAR_DAY_PAST` を返し、該当する日を `error.dates` に入れる
+  - 結果の「休止にした日数」「理由を変えた日数」は、書き込む直前の状態を同じ batch の中で `FOR UPDATE` で読んで数える。前と同じ理由で休止済みの日は、どちらにも数えない
+  - Gemini の失敗は、送り直して変わるかでステータスを分ける。キーやモデル名の誤りは `503 ACADEMIC_CALENDAR_NOT_CONFIGURED`、回数の上限は `429 ACADEMIC_CALENDAR_RATE_LIMITED`、読めなかった・答えの形の崩れは `400 ACADEMIC_CALENDAR_UNREADABLE`、年度が読めなければ `400 ACADEMIC_CALENDAR_FISCAL_YEAR_UNREADABLE`、混雑・時間切れ・通信の失敗は `502 ACADEMIC_CALENDAR_READ_FAILED`。候補が0件なら `200`
 - 管理画面・枠の編集（2026-10-31, Issue #12 で決定）
   - 変えられるのは種類・開始時刻・終了時刻の3つ。時限（`period`）は変えない。編集（PATCH）でも3つすべてを送る（全体連絡の編集と同じく、開始と終了の前後を API で確かめるため）
   - 時刻は `HH:MM`（00:00〜23:59）。開始は終了より前にする（`400 VALIDATION_ERROR`。DB の CHECK 制約も同じ条件）
@@ -246,6 +257,8 @@ users ──< reservations >── slots >── seminarDays
 | GET | `/api/admin/grade-promotions` | admin | 今の年度の実行状況（年度・実行できる期間か・実行済みの情報）と対象者の一覧 |
 | POST | `/api/admin/grade-promotions` | admin | 学年更新（卒業する人の開始前の予約を削除）。4月以外は `409 GRADE_PROMOTION_NOT_OPEN`、同じ年度は `409 GRADE_PROMOTION_ALREADY_EXECUTED`、進路の抜けは `409 GRADE_PROMOTION_PATH_REQUIRED`、在籍中の admin が0人になるなら `409 LAST_ADMIN` |
 | PATCH | `/api/admin/days/:date` | admin | 休止・再開と理由（行が無ければ作る。休止時は開始前の枠の予約を削除）。金曜以外は `400`、今日より前は `409 SEMINAR_DAY_PAST` |
+| POST | `/api/admin/days/import` | admin | 学年暦のファイル（フォームの `file`。PDF・JPEG・PNG、10MB まで）を Gemini で読み、休止の候補（日付・理由・種類・今の理由・予約の件数）と年度を返す。何も書き込まない。形式・大きさ・中身の先頭のバイトが合わなければ `400`、Gemini の失敗は「4. 機能」の学年暦の節のとおり |
+| POST | `/api/admin/days/close` | admin | 選んだ日（1〜60日）をまとめて休止にし、休止にした日数・理由を変えた日数・消した予約の件数を返す。同じ日付が2回・金曜以外は `400`、今日より前の日があれば何も変えず `409 SEMINAR_DAY_PAST`（`error.dates` に該当する日） |
 | PATCH | `/api/admin/slots/:id` | admin | 枠の種類・開始時刻・終了時刻の編集（`presentation` から `presentation` 以外にしたら予約を削除）。枠が無ければ `404 SLOT_NOT_FOUND`、開始時刻を過ぎた枠は `409 SLOT_STARTED`、同じ日に同じ開始時刻の枠があれば `409 SLOT_START_TIME_TAKEN`、画面で見ていた変更前の値が今の枠と違えば `409 SLOT_CHANGED` |
 | GET | `/api/admin/users` | admin | 利用者一覧（表示名・メール・学年・役割・在籍中か） |
 | PATCH | `/api/admin/users/:id` | admin | 役割の変更（teacher にしたら学年を `null` にし、開始前の予約を削除）。入口を通ったあとに操作者が外されていたら `403 FORBIDDEN`、利用者がいなければ `404 USER_NOT_FOUND`、在籍中の admin が0人になる変更は `409 LAST_ADMIN`、学年の無い人を学年なしで student にすると `409 GRADE_REQUIRED` |
@@ -253,7 +266,7 @@ users ──< reservations >── slots >── seminarDays
 
 - フロントからは Hono RPC クライアントで呼び出す
 - 入力検証は zod（`src/shared/schemas.ts`）
-- 成功は `200`（作成も含む）、競合は `409`、権限不足は `403`、エラーは `{ error: { code, message } }`（`docs/conventions/api.md`）
+- 成功は `200`（作成も含む）、競合は `409`、権限不足は `403`、エラーは `{ error: { code, message } }`。理由に付く情報は `error` の中に項目を足す（`error.dates` など。`docs/conventions/api.md`）
 
 ## 8. フォルダ構成
 
@@ -266,7 +279,8 @@ users ──< reservations >── slots >── seminarDays
 │   │   ├── clock.ts                 API の現在時刻（ルートが1回読んで services に渡す。テストで差し替える）
 │   │   ├── error-handler.ts         想定外のエラー・HTTPException を共通の形で返す（秘密情報を伏せてログ）
 │   │   ├── log.ts                   ログを { event, ... } の1行の JSON で出す（writeLog）
-│   │   ├── validator.ts             zod の検証エラーを共通の形の 400 で返す
+│   │   ├── gemini.ts                Gemini の REST 呼び出し（Files API へ送る → ACTIVE を待つ → 読ませる → 消す）と失敗の分類
+│   │   ├── validator.ts             zod の検証エラーを共通の形の 400 で返す（JSON・クエリ・パス・フォーム）
 │   │   ├── middleware/
 │   │   │   └── auth.ts              requireAuth / requireRole / requireProfile（未登録なら 403）、予約できる人か（isReserver）
 │   │   ├── routes/
@@ -279,7 +293,8 @@ users ──< reservations >── slots >── seminarDays
 │   │   ├── services/                ロジック本体（テストの中心）
 │   │   │   ├── actor.ts             操作する人（役割と id）の型。誰が操作できるかの SQL の条件で使う
 │   │   │   ├── reservation.ts       予約・取消・「済」への更新と、予約できるか／取り消せるか／開始したかの SQL の条件
-│   │   │   ├── seminar-day.ts       開催日の作成（Cron）と、管理者による休止・再開
+│   │   │   ├── seminar-day.ts       開催日の作成（Cron）と、管理者による休止・再開・まとめての休止
+│   │   │   ├── academic-calendar.ts 学年暦の指示文と答えの形、答えの検証、休止の候補の絞り込みと理由、DB の今の状態との突き合わせ
 │   │   │   ├── slot.ts              管理者による枠の編集（種類を presentation から presentation 以外にしたら予約を削除）
 │   │   │   ├── user.ts              管理者向けの利用者一覧と役割の変更（最後の admin の保護、teacher にしたら学年と開始前の予約を削除）
 │   │   │   ├── grade-promotion.ts   学年更新の状況の取得と実行（4月の間だけ、1年度に1回。卒業する人の開始前の予約を削除）
@@ -325,6 +340,7 @@ users ──< reservations >── slots >── seminarDays
 │       ├── profile.ts               表示名の上限・文字数の数え方（全体連絡の本文でも使う。画面でも使うため zod と分ける）、登録時に学年が要るか
 │       ├── announcement.ts          全体連絡の本文の上限（画面でも使うため zod と分ける）
 │       ├── seminar-day.ts           休止理由の上限（画面でも使うため zod と分ける）
+│       ├── academic-calendar.ts     学年暦のファイルの上限・形式、一度に休止にできる日数、候補の種類（画面でも使うため zod と分ける）
 │       ├── api-errors.ts            エラーレスポンスの code の一覧
 │       └── schemas.ts
 ├── tests/                           src/ と同じ階層構造

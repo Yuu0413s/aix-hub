@@ -9,6 +9,11 @@
 // 見た目が空白になる普通の文字（ハングルの埋め字 U+3164 など）は分類が文字なので、ここでは防げない
 export const PRINTABLE_SINGLE_LINE = /^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]*$/u;
 
+// PRINTABLE_SINGLE_LINE が受け付けない文字の1つ1つ（replace で置き換えるために g を付ける）。
+// 外から来た文字列（学年暦の行事名）を、拒否せずに受け付けられる形に直すときに使う。上と同じ文字の分類にそろえる
+export const NOT_PRINTABLE_SINGLE_LINE_CHARACTER =
+	/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+
 // 複数行の文章（全体連絡の本文、学会の補足・説明・メモ）で受け付ける文字。PRINTABLE_SINGLE_LINE と同じ文字を拒否するが、改行（\n）とタブだけは許す。
 // CR（\r）は許さない（ブラウザの入力欄は改行を \n にそろえて渡すため、画面から送る分には困らない）
 export const PRINTABLE_MULTI_LINE =

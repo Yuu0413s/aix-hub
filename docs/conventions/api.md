@@ -36,6 +36,10 @@
 
 選んだ理由: 未記入（2026-10-16, フロント設計時に決定）
 
+- 失敗した対象など、理由に付く情報を返すときは、`error` の中に項目を足す（例: `{ error: { code: "SEMINAR_DAY_PAST", message: "...", dates: ["2026-11-20"] } }`）。`code` と `message` はいつも入れる
+
+選んだ理由: 未記入（2026-11-17, Issue #52 で決定）
+
 ### 想定外のエラー（500）
 
 - `500` で `{ error: { code: "INTERNAL_SERVER_ERROR", message: "サーバーでエラーが発生しました" } }` を返す（エラーの中身はレスポンスに出さない）
@@ -73,8 +77,11 @@
 | `cronSeminarDaysCreated` | Cron の開催日の作成 | `dates`, `count`, `scheduledTime` | log |
 | `cronReservationsMarkedDone` | Cron の予約の「済」への更新 | `count`, `scheduledTime` | log |
 | `cronTaskFailed` | Cron の処理の失敗 | `task`, `error`, `scheduledTime` | error |
+| `academicCalendarReadFailed` | 学年暦の読み取り（Gemini）の失敗 | `stage`（upload / wait / generate）, `kind`, `status`, `errorReason` | error |
+| `academicCalendarFileDeleteFailed` | Gemini の Files API のファイルの削除の失敗（時間切れを含む） | `status` | error |
 
 - `scheduledTime` は、Cron が処理の基準にした時刻（起動する予定だった時刻）を ISO 形式にした文字列
+- `status` は Gemini の HTTP ステータス。通信の失敗・時間切れは `0`。`errorReason` は Gemini のエラーの本文の `error.details[].reason`（`API_KEY_INVALID` など。読めなければ空の文字）。ファイルの中身・Gemini の答えとエラーの本文・API キーは入れない
 - event の名前は `src/worker/log.ts` の `LogEvent` 型にも同じ一覧を置く。表と型の一方だけを直さない
 
 選んだ理由: 未記入（2026-11-13, Issue #22 で決定）

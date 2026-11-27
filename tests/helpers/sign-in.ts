@@ -12,12 +12,14 @@ import {
 import type { Bindings } from "../../src/worker/env";
 import { getTestDatabaseUrl, setUpTestDb } from "./test-db";
 
-// DATABASE_URL 以外のテスト用の値。DB を使わないテストもあるため、DATABASE_URL は testEnv() で足す
+// DATABASE_URL 以外のテスト用の値。DB を使わないテストもあるため、DATABASE_URL は testEnv() で足す。
+// GEMINI_API_KEY は入れない（本物の Gemini に送らないため。読み取りまで進めるテストは自分で足す）
 export const TEST_AUTH_ENV = {
 	GOOGLE_CLIENT_ID: "test-client-id",
 	GOOGLE_CLIENT_SECRET: "test-client-secret",
 	BETTER_AUTH_SECRET: "test-secret-0123456789abcdefghijklmnopqrstuvwxyz",
 	BETTER_AUTH_URL: "http://localhost:5173",
+	GEMINI_MODEL: "gemini-test",
 } satisfies Omit<Bindings, "DATABASE_URL">;
 
 export function testEnv(databaseUrl = getTestDatabaseUrl()): Bindings {

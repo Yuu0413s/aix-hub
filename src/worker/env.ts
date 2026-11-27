@@ -6,4 +6,8 @@ export type Bindings = {
 	GOOGLE_CLIENT_SECRET: string;
 	BETTER_AUTH_SECRET: string;
 	BETTER_AUTH_URL: string;
+	// 学年暦の読み取り（Gemini）の API キー。任意にし、無ければ読み込みの API だけが 503 を返す（ほかの機能は動かす）
+	GEMINI_API_KEY?: string;
+	// 学年暦を読ませる Gemini のモデル名（wrangler.jsonc の vars）。廃止や無料枠の変更に、コードを変えずに追従するため
+	GEMINI_MODEL: string;
 };

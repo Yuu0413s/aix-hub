@@ -33,8 +33,19 @@ export const API_ERROR_CODES = {
 	CONFERENCE_ALREADY_PARTICIPATING: "CONFERENCE_ALREADY_PARTICIPATING",
 	// 参加の行が無い、または URL の学会の参加者でない（すでに取り消されたときなど）
 	CONFERENCE_PARTICIPANT_NOT_FOUND: "CONFERENCE_PARTICIPANT_NOT_FOUND",
-	// 今日より前の開催日（休止・再開できない）
+	// 今日より前の開催日（休止・再開できない）。まとめての休止では、該当する日を error.dates で返す
 	SEMINAR_DAY_PAST: "SEMINAR_DAY_PAST",
+	// 学年暦の読み取り（Gemini）の API キーが無い、またはキー・モデル名が違う（admin には直せない）
+	ACADEMIC_CALENDAR_NOT_CONFIGURED: "ACADEMIC_CALENDAR_NOT_CONFIGURED",
+	// Gemini の回数の上限に達した
+	ACADEMIC_CALENDAR_RATE_LIMITED: "ACADEMIC_CALENDAR_RATE_LIMITED",
+	// 学年暦を読めなかった・答えの形が崩れていた（同じファイルを送り直しても変わらない）
+	ACADEMIC_CALENDAR_UNREADABLE: "ACADEMIC_CALENDAR_UNREADABLE",
+	// 学年暦の年度を読めなかった
+	ACADEMIC_CALENDAR_FISCAL_YEAR_UNREADABLE:
+		"ACADEMIC_CALENDAR_FISCAL_YEAR_UNREADABLE",
+	// Gemini の混雑・時間切れ・通信の失敗（時間をおけば通る）
+	ACADEMIC_CALENDAR_READ_FAILED: "ACADEMIC_CALENDAR_READ_FAILED",
 	// 開始時刻を過ぎた枠（編集できない）
 	SLOT_STARTED: "SLOT_STARTED",
 	// 同じ日のほかの枠と開始時刻が同じ（編集できない）
@@ -54,6 +65,13 @@ export const API_ERROR_CODES = {
 	GRADE_PROMOTION_PATH_REQUIRED: "GRADE_PROMOTION_PATH_REQUIRED",
 } as const;
 
-export function errorBody<Code extends string>(code: Code, message: string) {
-	return { error: { code, message } };
+// 理由に付く情報（失敗した対象など）。code と message を上書きできない型にし、どの返し方にも code と message が必ず入るようにする
+type ErrorExtra = Record<string, unknown> & { code?: never; message?: never };
+
+// extra は error の中に広げる（api.md「エラーレスポンスの形」）
+export function errorBody<
+	Code extends string,
+	Extra extends ErrorExtra = Record<never, never>,
+>(code: Code, message: string, extra?: Extra) {
+	return { error: { code, message, ...extra } };
 }

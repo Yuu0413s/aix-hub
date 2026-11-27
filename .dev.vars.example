@@ -4,3 +4,5 @@ GOOGLE_CLIENT_SECRET=your-client-secret
 # openssl rand -base64 32 で生成する
 BETTER_AUTH_SECRET=your-random-secret
 BETTER_AUTH_URL=http://localhost:5173
+# 学年暦の読み取りに使う Gemini の API キー（Google AI Studio で作る）。無くても、学年暦の読み込み以外は動く
+GEMINI_API_KEY=

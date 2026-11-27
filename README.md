@@ -95,6 +95,7 @@ bun run dev
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google Cloud Console の OAuth クライアント。リダイレクト URI に `http://localhost:5173/api/auth/callback/google` を登録する |
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32` で生成した値 |
 | `BETTER_AUTH_URL` | `http://localhost:5173` |
+| `GEMINI_API_KEY` | 学年暦の読み取りに使う Gemini の API キー（Google AI Studio で作る）。空でも、学年暦の読み込み以外は動く |
 
 起動後、表示された URL（既定は http://localhost:5173 ）を開くとログイン画面に移動する。大学の Google アカウントでログインし、初回はプロフィール登録の画面で登録する。カレンダーが表示されれば成功。
 
@@ -231,6 +232,8 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
    | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 次の手順5で本番の URL を登録した OAuth クライアントの値（開発と別のクライアントにしたなら、`.dev.vars` の値ではない） |
    | `BETTER_AUTH_SECRET` | `openssl rand -base64 32 \| pbcopy` で新しく作った値。開発用の値は使い回さない |
    | `BETTER_AUTH_URL` | `https://aix-hub.yuu0413.com`（末尾に `/` を付けない） |
+
+   学年暦から休止日を登録する機能を使うなら、`WRANGLER_SEND_METRICS=false bunx wrangler secret put GEMINI_API_KEY` で Gemini の API キーも登録する（無ければその機能だけが「設定されていません」になる）。使う Gemini のモデルは秘密ではないため、secret ではなく `wrangler.jsonc` の `vars` の `GEMINI_MODEL` で決める
 
 5. **OAuth クライアントに本番の URL を登録する**: Google Cloud Console の「認証情報」で OAuth クライアントを開き、次の2つを追加して保存する。開発と同じクライアントを使うなら、localhost の分は消さない。OAuth 同意画面が「テスト中」だと、テストユーザーに登録した人しかログインできないことがある
    - 承認済みの JavaScript 生成元: `https://aix-hub.yuu0413.com`
