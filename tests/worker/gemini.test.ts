@@ -260,7 +260,7 @@ describe("generateJsonFromFile", () => {
 			).toEqual(new Uint8Array(bytes));
 		});
 
-		test("generateContent には、モデル名の URL に、指示文・ファイルの参照・答えの形だけを送る", async () => {
+		test("generateContent には、モデル名の URL に、指示文・ファイルの参照（最も高い解像度の指定つき）・答えの形だけを送る", async () => {
 			const gemini = fakeGemini();
 
 			await gemini.read();
@@ -273,7 +273,10 @@ describe("generateJsonFromFile", () => {
 					{
 						parts: [
 							{ text: PROMPT },
-							{ file_data: { mime_type: MIME_TYPE, file_uri: FILE_URI } },
+							{
+								file_data: { mime_type: MIME_TYPE, file_uri: FILE_URI },
+								media_resolution: { level: "MEDIA_RESOLUTION_ULTRA_HIGH" },
+							},
 						],
 					},
 				],
@@ -507,7 +510,7 @@ describe("generateJsonFromFile", () => {
 		test.each([
 			["start", 30_000],
 			["upload", 30_000],
-			["generate", 90_000],
+			["generate", 120_000],
 		] as const)(
 			"%s が時間切れ（%d ミリ秒）なら failed",
 			async (stage, timeoutMs) => {

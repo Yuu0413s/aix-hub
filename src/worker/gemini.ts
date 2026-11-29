@@ -7,12 +7,13 @@ import { writeLog } from "./log";
 const API_BASE = "https://generativelanguage.googleapis.com";
 
 // 呼び出しごとの時間切れ。HTTP の Worker には実行時間の上限が無いため、応答が返らないと admin を待たせ続ける。
-// 全部が時間切れの直前に返っても、30 + 30 + 10 × 10 + 1 × 10（確かめ直しの間の待ち）+ 90 + 10 秒 = 約 4 分 30 秒で終わる
+// 全部が時間切れの直前に返っても、30 + 30 + 10 × 10 + 1 × 10（確かめ直しの間の待ち）+ 120 + 10 秒 = 約 5 分で終わる
+// 生成を 120 秒にしたのは、実物の学年暦で gemini-3.6-flash がほとんど 60 秒以内に返り、90 秒では余裕が少なかったため。まれに数分かかる回は、時間切れにしてやり直してもらう
 const TIMEOUT_MS = {
 	start: 30_000,
 	upload: 30_000,
 	state: 10_000,
-	generate: 90_000,
+	generate: 120_000,
 	delete: 10_000,
 } as const;
 
@@ -281,7 +282,12 @@ export function createGeminiClient({
 						{
 							parts: [
 								{ text: prompt },
-								{ file_data: { mime_type: mimeType, file_uri: fileUri } },
+								// 最も高い解像度で読ませる。既定の解像度では、細かい表の授業週の印を見落として授業のある金曜を候補に入れることがあった（Issue #52 の疎通の確認）。
+								// generationConfig.mediaResolution は ULTRA_HIGH を受け付けないため、ファイルの部品に付ける
+								{
+									file_data: { mime_type: mimeType, file_uri: fileUri },
+									media_resolution: { level: "MEDIA_RESOLUTION_ULTRA_HIGH" },
+								},
 							],
 						},
 					],
