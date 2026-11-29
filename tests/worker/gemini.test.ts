@@ -19,7 +19,9 @@ const START_URL =
 	"https://generativelanguage.googleapis.com/upload/v1beta/files";
 // アップロードの開始の応答で Gemini が返す送り先（実物は upload_id 付きの URL）
 const UPLOAD_URL = `${START_URL}?upload_id=test-upload`;
-const FILE_NAME = "files/test-file";
+// アップロードの前にこちらで決めるファイルの ID（createFileId を差し替えて固定する）
+const FILE_ID = "test-file";
+const FILE_NAME = `files/${FILE_ID}`;
 const FILE_URL = `https://generativelanguage.googleapis.com/v1beta/${FILE_NAME}`;
 const FILE_URI = FILE_URL;
 const GENERATE_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
@@ -88,6 +90,18 @@ function generateResponse(texts: string[], finishReason = "STOP") {
 
 function timeoutError() {
 	return new DOMException("The operation timed out.", "TimeoutError");
+}
+
+// ヘッダーは 200 で返ったが、本文を受け取る途中で時間切れになる応答
+function bodyTimeoutResponse(): Response {
+	return new Response(
+		new ReadableStream({
+			start(controller) {
+				controller.error(timeoutError());
+			},
+		}),
+		{ status: 200, headers: { "content-type": "application/json" } },
+	);
 }
 
 const timeoutOfSignal = new WeakMap<AbortSignal, number>();
@@ -188,6 +202,7 @@ function fakeGemini(
 		apiKey: API_KEY,
 		model: MODEL,
 		fetch,
+		createFileId: () => FILE_ID,
 		sleep: async (ms) => {
 			sleeps.push(ms);
 		},
@@ -237,6 +252,17 @@ describe("generateJsonFromFile", () => {
 			expect(start?.headers.get("x-goog-upload-header-content-type")).toBe(
 				MIME_TYPE,
 			);
+		});
+
+		test("アップロードの開始で、こちらで決めたファイルの名前と表示名を本文で送る", async () => {
+			const gemini = fakeGemini();
+
+			await gemini.read();
+
+			const [start] = gemini.callsOf("start");
+			expect(JSON.parse(String(start?.body))).toEqual({
+				file: { name: FILE_NAME, display_name: "academic-calendar" },
+			});
 		});
 
 		test("開始の応答の x-goog-upload-url に、ファイルのバイト列をそのまま送る", async () => {
@@ -476,6 +502,20 @@ describe("generateJsonFromFile", () => {
 			await expectGeminiError(gemini.read(), "unreadable");
 		});
 
+		test("生成の応答の本文が JSON として読めなければ unreadable", async () => {
+			const gemini = fakeGemini({
+				generate: () => new Response("<html></html>", { status: 200 }),
+			});
+
+			await expectGeminiError(gemini.read(), "unreadable");
+		});
+
+		test("生成の応答の本文を受け取る途中で時間切れになったら、ファイルのせいではないため failed", async () => {
+			const gemini = fakeGemini({ generate: bodyTimeoutResponse });
+
+			await expectGeminiError(gemini.read(), "failed");
+		});
+
 		test.each([
 			["start", 503],
 			["generate", 500],
@@ -570,11 +610,33 @@ describe("generateJsonFromFile", () => {
 			expect(await gemini.read()).toEqual(ANSWER);
 		});
 
-		test("アップロードに失敗したら、消すファイルが無いため削除を呼ばない", async () => {
-			const gemini = fakeGemini({ upload: () => errorResponse(503) });
+		test("アップロードの開始に失敗したら、ファイルはまだ無いため削除を呼ばない", async () => {
+			const gemini = fakeGemini({ start: () => errorResponse(503) });
 
 			await expectGeminiError(gemini.read(), "failed");
 			expect(gemini.callsOf("delete")).toEqual([]);
 		});
+
+		// バイト列を送ったあとは、Google 側でファイルが作られたかをこちらから確かめられないため、決めておいた名前で消す
+		test.each([
+			["エラーが返っても", () => errorResponse(503)],
+			[
+				"時間切れになっても",
+				() => {
+					throw timeoutError();
+				},
+			],
+			["応答の本文を受け取る途中で時間切れになっても", bodyTimeoutResponse],
+		] as const)(
+			"バイト列の送信で%s、決めておいた名前のファイルを消す",
+			async (_, upload) => {
+				const gemini = fakeGemini({ upload });
+
+				await expectGeminiError(gemini.read(), "failed");
+				const deletes = gemini.callsOf("delete");
+				expect(deletes).toHaveLength(1);
+				expect(deletes[0]?.url).toBe(FILE_URL);
+			},
+		);
 	});
 });
