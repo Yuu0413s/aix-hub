@@ -49,8 +49,15 @@ const FILE_SIGNATURES: Record<AcademicCalendarMimeType, number[]> = {
 // mimeType は academicCalendarFormSchema で確かめた値
 function isFileSignatureMatching(bytes: ArrayBuffer, mimeType: string) {
 	const signature = FILE_SIGNATURES[mimeType as AcademicCalendarMimeType];
-	const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 8));
-	return signature?.every((byte, index) => head[index] === byte) ?? false;
+	if (!signature) {
+		return false;
+	}
+	const head = new Uint8Array(
+		bytes,
+		0,
+		Math.min(bytes.byteLength, signature.length),
+	);
+	return signature.every((byte, index) => head[index] === byte);
 }
 
 // 管理画面の API。admin だけが使える（設計メモ「役割」）。

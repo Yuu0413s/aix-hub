@@ -257,7 +257,7 @@ users ──< reservations >── slots >── seminarDays
 | GET | `/api/admin/grade-promotions` | admin | 今の年度の実行状況（年度・実行できる期間か・実行済みの情報）と対象者の一覧 |
 | POST | `/api/admin/grade-promotions` | admin | 学年更新（卒業する人の開始前の予約を削除）。4月以外は `409 GRADE_PROMOTION_NOT_OPEN`、同じ年度は `409 GRADE_PROMOTION_ALREADY_EXECUTED`、進路の抜けは `409 GRADE_PROMOTION_PATH_REQUIRED`、在籍中の admin が0人になるなら `409 LAST_ADMIN` |
 | PATCH | `/api/admin/days/:date` | admin | 休止・再開と理由（行が無ければ作る。休止時は開始前の枠の予約を削除）。金曜以外は `400`、今日より前は `409 SEMINAR_DAY_PAST` |
-| POST | `/api/admin/days/import` | admin | 学年暦のファイル（フォームの `file`。PDF・JPEG・PNG、10MB まで）を Gemini で読み、休止の候補（日付・理由・種類・今の理由・予約の件数）と年度を返す。何も書き込まない。形式・大きさ・中身の先頭のバイトが合わなければ `400`、Gemini の失敗は「4. 機能」の学年暦の節のとおり |
+| POST | `/api/admin/days/import` | admin | 学年暦のファイル（フォームの `file`。PDF・JPEG・PNG、10MB まで）を Gemini で読み、休止の候補（日付・理由・種類・今の理由・予約の件数）と年度を返す。何も書き込まない。形式・大きさ・中身の先頭のバイトが合わなければ `400`、Gemini の失敗は「5. 画面構成」の「管理画面・学年暦から休止日」のとおり |
 | POST | `/api/admin/days/close` | admin | 選んだ日（1〜60日）をまとめて休止にし、休止にした日数・理由を変えた日数・消した予約の件数を返す。同じ日付が2回・金曜以外は `400`、今日より前の日があれば何も変えず `409 SEMINAR_DAY_PAST`（`error.dates` に該当する日） |
 | PATCH | `/api/admin/slots/:id` | admin | 枠の種類・開始時刻・終了時刻の編集（`presentation` から `presentation` 以外にしたら予約を削除）。枠が無ければ `404 SLOT_NOT_FOUND`、開始時刻を過ぎた枠は `409 SLOT_STARTED`、同じ日に同じ開始時刻の枠があれば `409 SLOT_START_TIME_TAKEN`、画面で見ていた変更前の値が今の枠と違えば `409 SLOT_CHANGED` |
 | GET | `/api/admin/users` | admin | 利用者一覧（表示名・メール・学年・役割・在籍中か） |

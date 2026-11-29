@@ -160,7 +160,7 @@ DB を使うテストは、テスト用の Neon ブランチに繋ぐ。`.dev.va
 - 命名・API・DB・テストの決まりは [docs/conventions/](docs/conventions/) にある。迷ったらまずここを見る
 - 機能や画面の仕様と、そう決めた理由は [docs/design/reservation-system.md](docs/design/reservation-system.md) にある。仕様を変えたら、ここも更新する
 - DB のスキーマを変えたら `bun run db:generate` でマイグレーションを作り、生成された SQL も一緒にコミットする
-- Worker の環境変数を増やすときは、`src/worker/env.ts` の `Bindings` に型を足し、`.dev.vars.example` にもキーを足す。本番には、デプロイの前に `wrangler secret put` で登録する（「[本番に出す](#本番に出す)」）
+- Worker の環境変数を増やすときは、`src/worker/env.ts` の `Bindings` に型を足す。秘密の値は `.dev.vars.example` にもキーを足し、本番には、デプロイの前に `wrangler secret put` で登録する（「[本番に出す](#本番に出す)」）。秘密でない値（`GEMINI_MODEL` など）は `wrangler.jsonc` の `vars` に書き、`.dev.vars.example` にも secret にも入れない（同じ名前を secret にも登録すると、vars とぶつかるため）
 
 ### CI
 
@@ -187,7 +187,7 @@ WRANGLER_SEND_METRICS=false bun run deploy
 | マージした内容 | デプロイの前にやること |
 |---|---|
 | `drizzle/` にマイグレーションが増えた | 本番 DB にマイグレーションを適用する（下の「本番 DB にマイグレーションを適用する」）。先にデプロイすると、新しいコードがまだ無い列やテーブルを読みにいくため |
-| `src/worker/env.ts` の `Bindings` にキーが増えた | `wrangler secret put <キー>` で本番の値を登録する |
+| `src/worker/env.ts` の `Bindings` に秘密の値のキーが増えた | `wrangler secret put <キー>` で本番の値を登録する（`wrangler.jsonc` の `vars` にある秘密でない値は、デプロイで一緒に出るため登録しない） |
 
 デプロイ後、https://aix-hub.yuu0413.com/api/health/db が `{"status":"ok"}` を返し、ログインできることを確かめる。
 

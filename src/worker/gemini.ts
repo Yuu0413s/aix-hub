@@ -127,7 +127,8 @@ function classifyErrorStatus(
 	if (status === 429) {
 		return "rateLimited";
 	}
-	// Google の API は、キーが違う・失効したときに 401 ではなく 400 で返し、理由（API_KEY_INVALID など）を本文に入れる
+	// 違うキーは 401 で返った（Issue #52 の疎通の確認。理由は ACCESS_TOKEN_TYPE_UNSUPPORTED）。公式はキーが違うと 400 で返すとしているため、
+	// 失効したキーなどで 400 と理由（API_KEY_INVALID など）が返る場合にも備え、理由でも判定する
 	if (
 		errorReason.startsWith("API_KEY_") ||
 		status === 401 ||
@@ -157,7 +158,7 @@ export function createGeminiClient({
 	// 状態を確かめ直す間の待ち。テストでは待たずに進める
 	sleep?: (ms: number) => Promise<void>;
 }): GeminiClient {
-	function fail(
+	function logAndBuildError(
 		stage: RequestStage,
 		kind: GeminiErrorKind,
 		status: number,
@@ -186,11 +187,11 @@ export function createGeminiClient({
 				signal: AbortSignal.timeout(TIMEOUT_MS[stage]),
 			});
 		} catch {
-			throw fail(stage, "failed", 0);
+			throw logAndBuildError(stage, "failed", 0);
 		}
 		if (!res.ok) {
 			const errorReason = await readErrorReason(res);
-			throw fail(
+			throw logAndBuildError(
 				stage,
 				classifyErrorStatus(stage, res.status, errorReason),
 				res.status,
@@ -219,7 +220,7 @@ export function createGeminiClient({
 		await start.body?.cancel();
 		const uploadUrl = start.headers.get("x-goog-upload-url");
 		if (!uploadUrl) {
-			throw fail("start", "failed", start.status);
+			throw logAndBuildError("start", "failed", start.status);
 		}
 
 		const uploaded = await send("upload", uploadUrl, {
@@ -234,7 +235,7 @@ export function createGeminiClient({
 			.object({ file: uploadedFileSchema })
 			.safeParse(await uploaded.json().catch(() => null));
 		if (!parsed.success) {
-			throw fail("upload", "failed", uploaded.status);
+			throw logAndBuildError("upload", "failed", uploaded.status);
 		}
 		return parsed.data.file;
 	}
@@ -244,10 +245,10 @@ export function createGeminiClient({
 		let state = file.state;
 		for (let checkCount = 0; state !== "ACTIVE"; checkCount++) {
 			if (state === "FAILED") {
-				throw fail("state", "unreadable", 200);
+				throw logAndBuildError("state", "unreadable", 200);
 			}
 			if (checkCount >= STATE_CHECK_LIMIT) {
-				throw fail("state", "failed", 0);
+				throw logAndBuildError("state", "failed", 0);
 			}
 			await sleep(STATE_CHECK_INTERVAL_MS);
 			const res = await send("state", `${API_BASE}/v1beta/${file.name}`, {
@@ -313,12 +314,12 @@ export function createGeminiClient({
 			candidate?.finishReason !== "STOP" ||
 			text === ""
 		) {
-			throw fail("generate", "unreadable", res.status);
+			throw logAndBuildError("generate", "unreadable", res.status);
 		}
 		try {
 			return JSON.parse(text);
 		} catch {
-			throw fail("generate", "unreadable", res.status);
+			throw logAndBuildError("generate", "unreadable", res.status);
 		}
 	}
 

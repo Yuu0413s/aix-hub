@@ -1,7 +1,13 @@
 import { and, count, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { ClosureCandidateKind } from "../../shared/academic-calendar";
-import { isDate, isFriday, tokyoDate } from "../../shared/date";
+import {
+	DATE_MAX,
+	DATE_MIN,
+	isDate,
+	isFriday,
+	tokyoDate,
+} from "../../shared/date";
 import { CLOSED_REASON_MAX_LENGTH } from "../../shared/seminar-day";
 import { NOT_PRINTABLE_SINGLE_LINE_CHARACTER } from "../../shared/text";
 import type { Db } from "../db/client";
@@ -99,9 +105,9 @@ export async function readAcademicCalendar(
 	return { ok: true, reading: parsed.data };
 }
 
-// 読める年度。年度の最後の日（翌年の 3/31）が isDate の範囲（DATE_MAX = 2099-12-31）に入る年度までにする
-const FISCAL_YEAR_MIN = 2000;
-const FISCAL_YEAR_MAX = 2098;
+// 読める年度。年度の全日（4/1〜翌年の 3/31）が isDate の範囲（DATE_MIN〜DATE_MAX）に入る年度にする
+const FISCAL_YEAR_MIN = Number(DATE_MIN.slice(0, 4));
+const FISCAL_YEAR_MAX = Number(DATE_MAX.slice(0, 4)) - 1;
 
 // 学年暦に行事名の無い日の休止理由
 const NO_EVENT_REASON = "授業期間外";
