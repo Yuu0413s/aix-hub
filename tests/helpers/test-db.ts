@@ -100,7 +100,8 @@ export async function deleteSeminarDaysBetween(
 		.from(slots)
 		.where(inArray(slots.seminarDayId, days));
 	await db.batch([
-		db.delete(announcements).where(inArray(announcements.seminarDayId, days)),
+		// 連絡は開催日の行に紐づかないため、日付の範囲で消す（開催日の行が無い日の連絡も消す）
+		db.delete(announcements).where(between(announcements.date, ...range)),
 		db.delete(reservations).where(inArray(reservations.slotId, daySlots)),
 		db.delete(slots).where(inArray(slots.seminarDayId, days)),
 		db.delete(seminarDays).where(between(seminarDays.date, ...range)),

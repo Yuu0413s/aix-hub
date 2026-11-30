@@ -1,9 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { ANNOUNCEMENT_BODY_MAX_LENGTH } from "../../shared/announcement";
+import {
+	ANNOUNCEMENT_BODY_MAX_LENGTH,
+	announcementBodyLength,
+	announcementInputProblem,
+} from "../../shared/announcement";
 import { API_ERROR_CODES } from "../../shared/api-errors";
 import { addMonths, isMonth, tokyoDate } from "../../shared/date";
-import { countCharacters } from "../../shared/profile";
 import { announcementErrorMessage } from "../lib/announcement-error";
 import { ApiError, api, readErrorCode } from "../lib/api";
 import { formatDate } from "../lib/format-date";
@@ -23,50 +26,6 @@ export type EditingAnnouncement = {
 // isClosed は、休講か分からない日（候補の範囲外の日）では null にし、印を付けない
 type SeminarDayOption = { date: string; isClosed: boolean | null };
 
-// サーバーと同じく、前後の空白を除いてから数える
-function bodyLength(value: string) {
-	return countCharacters(value.trim());
-}
-
-// 送る前に止める理由。無ければ null。サーバーでも確かめるが、送る前に分かるものはここで知らせる
-function inputProblem({
-	date,
-	body,
-	displayFrom,
-	displayUntil,
-	today,
-}: {
-	date: string;
-	body: string;
-	displayFrom: string;
-	displayUntil: string;
-	today: string;
-}) {
-	if (date === "") {
-		return "開催日を選んでください";
-	}
-	if (body.trim() === "") {
-		return "本文を入力してください";
-	}
-	if (bodyLength(body) > ANNOUNCEMENT_BODY_MAX_LENGTH) {
-		return `本文は${ANNOUNCEMENT_BODY_MAX_LENGTH}文字以内で入力してください`;
-	}
-	// API は両方入っているときしか前後を確かめないため、空を補ったあとの期間でも確かめる。
-	// これから表示される日が無い連絡は、表示中にも表示前にも出ず、書いた人も見つけられなくなるため、送らせない。
-	// 文言は、直す場所が利用者に分かるよう、止めた理由ごとに分ける
-	const end = displayUntil === "" ? date : displayUntil;
-	// 開始日が終了日より後（終了日が空なら、開催日より後）。終了日を今日以降にしても直らないため、開始日の直し方を伝える
-	if (displayFrom !== "" && displayFrom > end) {
-		return "表示開始日は、表示終了日（空なら開催日）と同じ日かそれより前にしてください";
-	}
-	// ここまで来れば、開始日は空か end 以前。開始日が空なら API は作成日（新しく書くなら今日、編集なら今日以前）から表示するため、
-	// これから表示される日があるかは、表示される最後の日（end）が今日より前かだけで決まる
-	if (end < today) {
-		return "この期間では、これから表示される日がありません。表示終了日（空なら開催日）を今日以降にしてください";
-	}
-	return null;
-}
-
 // 全体連絡を書く・編集する入力欄（トップの連絡欄の中で開く）
 export function AnnouncementForm({
 	announcement,
@@ -83,7 +42,7 @@ export function AnnouncementForm({
 	const seminarDays = useSeminarDayOptions(today, announcement?.date ?? null);
 
 	// 開催日は、選んだ日が候補にあればその日。無ければ候補の先頭（ふだんは一番近い日。編集中は元の開催日のことがある）を選んだことにする。
-	// - 入力中に日をまたいだとき・保存して「開催日が無い」と返され候補を取り直したときは、選んだ日が候補から外れる。
+	// - 入力中に日をまたいだときは、選んだ日が候補から外れる。
 	//   そのとき選択欄は先頭の日を表示するため、選んだ日のまま送ると、見えている日と保存される日が食い違う
 	// - 新しく書くときは、候補がそろうまで空にする。片方の月だけ取れた・前回の結果が残っているときに、その先頭を使うと、
 	//   選択欄が出ていない（利用者が見ていない）日に連絡が付くため、読み込み中・失敗中は空にして「開催日を選んでください」で止める
@@ -138,18 +97,15 @@ export function AnnouncementForm({
 			onDone();
 		},
 		onError: (error) => {
-			// 開催日が無くなった・連絡が消されたときは、候補と一覧を新しくして選び直せるようにする
+			// 連絡が消されたときは、一覧を新しくする
 			const code = error instanceof ApiError ? error.code : null;
-			if (code === API_ERROR_CODES.SEMINAR_DAY_NOT_FOUND) {
-				queryClient.invalidateQueries({ queryKey: ["days"] });
-			}
 			if (code === API_ERROR_CODES.ANNOUNCEMENT_NOT_FOUND) {
 				queryClient.invalidateQueries({ queryKey: ["announcements"] });
 			}
 		},
 	});
 
-	const problem = inputProblem({
+	const problem = announcementInputProblem({
 		date,
 		body,
 		displayFrom,
@@ -158,7 +114,8 @@ export function AnnouncementForm({
 	});
 	const isSaving = saveMutation.isPending;
 	// 文字数を超えたら、送る前に止める理由と同じく赤で知らせる
-	const isBodyTooLong = bodyLength(body) > ANNOUNCEMENT_BODY_MAX_LENGTH;
+	const isBodyTooLong =
+		announcementBodyLength(body) > ANNOUNCEMENT_BODY_MAX_LENGTH;
 	// 書き始める前（本文が空）から「本文を入力してください」と赤で出さないよう、本文が空の間は理由を出さない
 	const visibleProblem = body.trim() === "" ? null : problem;
 
@@ -251,7 +208,7 @@ export function AnnouncementForm({
 					id={`${idPrefix}-body-length`}
 					className={`text-right text-xs ${isBodyTooLong ? "text-danger" : "text-fg-muted"}`}
 				>
-					{bodyLength(body)} / {ANNOUNCEMENT_BODY_MAX_LENGTH}
+					{announcementBodyLength(body)} / {ANNOUNCEMENT_BODY_MAX_LENGTH}
 				</p>
 			</div>
 
@@ -277,7 +234,7 @@ export function AnnouncementForm({
 					/>
 				</div>
 				<p className="mt-1 text-xs text-fg-muted">
-					開始日が空なら書いた日から、終了日が空なら開催日まで表示します
+					開始日が空なら開催日の7日前（それより後に書いたなら書いた日）から、終了日が空なら開催日まで表示します
 				</p>
 			</fieldset>
 

@@ -16,16 +16,18 @@ import { deleteSeminarDaysBetween } from "../../helpers/test-db";
 
 // API の現在時刻を固定し、その前後の日を使う（実際の日付によって結果が変わらないように）。ほかのテストが使っていない年にする
 const TEST_RANGE = ["2036-03-01", "2036-03-31"] as const;
-const NOW = new Date("2036-03-12T12:00:00+09:00");
-const TODAY = "2036-03-12";
-const YESTERDAY = "2036-03-11";
-const TOMORROW = "2036-03-13";
-// 連絡を書く開催日（今日より後）
-const DAY = "2036-03-20";
-const OTHER_DAY = "2036-03-27";
-const PAST_DAY = "2036-03-06";
-// 開催日ではない日（開催日を作らない）
-const NOT_SEMINAR_DAY = "2036-03-21";
+const NOW = new Date("2036-03-13T12:00:00+09:00");
+const TODAY = "2036-03-13";
+const YESTERDAY = "2036-03-12";
+const TOMORROW = "2036-03-14";
+// 連絡を書く日（金曜。今日は木曜）。DAY は7日前（3/14）が今日より後のため、開始日が空なら今日はまだ表示しない
+const DAY = "2036-03-21";
+const OTHER_DAY = "2036-03-28";
+const PAST_DAY = "2036-03-07";
+// 明日の金曜。7日前（3/7）が今日より前のため、開始日が空なら作成日から表示する
+const NEAR_DAY = "2036-03-14";
+// 金曜ではない日（土曜）
+const NOT_FRIDAY = "2036-03-22";
 // 連絡の作成日時。表示期間に関係しないテストで使う（今日より前）
 const CREATED_AT = new Date("2036-03-01T10:00:00+09:00");
 // app.request はパスだけを渡すと http://localhost に送る。ブラウザが同じオリジンから送るときと同じく、Origin を付ける
@@ -102,6 +104,19 @@ describe("全体連絡の API（テスト用 DB）", () => {
 					createdAt: CREATED_AT,
 					displayFrom: TOMORROW,
 					displayUntil: TODAY,
+				}),
+			).rejects.toThrow();
+			expect(await findAnnouncementsByAuthor(authorId)).toEqual([]);
+		});
+
+		test("金曜ではない日付の行は DB に入れられない", async () => {
+			const authorId = await insertUser("森谷", null, "teacher");
+
+			await expect(
+				insertAnnouncement({
+					date: NOT_FRIDAY,
+					authorId,
+					createdAt: CREATED_AT,
 				}),
 			).rejects.toThrow();
 			expect(await findAnnouncementsByAuthor(authorId)).toEqual([]);
@@ -218,7 +233,7 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			expect(untilOnly.status).toBe(200);
 		});
 
-		test("選んだ開催日に紐づけて保存する", async () => {
+		test("送った日付で保存する", async () => {
 			await insertDay(DAY);
 			await insertDay(OTHER_DAY);
 			const { cookie } = await signInWithProfile("teacher");
@@ -227,16 +242,21 @@ describe("全体連絡の API（テスト用 DB）", () => {
 
 			expect(res.status).toBe(200);
 			const { id } = (await res.json()) as { id: string };
-			// 開催日の日付は GET の date で確かめる（DB には開催日の id で入る）
-			const current = await request("GET", "/api/announcements?current", {
-				cookie,
-			});
-			expect(await current.json()).toMatchObject({
-				announcements: [{ id, date: OTHER_DAY }],
-			});
+			expect(await findAnnouncement(id)).toMatchObject({ date: OTHER_DAY });
 		});
 
-		test("過去の開催日でも作成できる（候補を今日以降に絞るのは画面）", async () => {
+		test("開催日の行が無い金曜（Cron がまだ作っていない先の日）でも作成できる", async () => {
+			// 開催日の行を作らない
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await postAnnouncement(input({ date: OTHER_DAY }), cookie);
+
+			expect(res.status).toBe(200);
+			const { id } = (await res.json()) as { id: string };
+			expect(await findAnnouncement(id)).toMatchObject({ date: OTHER_DAY });
+		});
+
+		test("過去の金曜でも作成できる（今日以降に絞るのは画面）", async () => {
 			await insertDay(PAST_DAY);
 			const { cookie } = await signInWithProfile("teacher");
 
@@ -245,24 +265,10 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			expect(res.status).toBe(200);
 		});
 
-		test("開催日でない日付なら 404 と SEMINAR_DAY_NOT_FOUND を返し、連絡は作られない", async () => {
-			const { cookie, userId } = await signInWithProfile("teacher");
-
-			const res = await postAnnouncement(
-				input({ date: NOT_SEMINAR_DAY }),
-				cookie,
-			);
-
-			expect(res.status).toBe(404);
-			expect(await res.json()).toMatchObject({
-				error: { code: "SEMINAR_DAY_NOT_FOUND" },
-			});
-			expect(await findAnnouncementsByAuthor(userId)).toEqual([]);
-		});
-
 		test.each([
 			["開始日が終了日より後", { displayFrom: TOMORROW, displayUntil: TODAY }],
-			["開催日が実在しない日付", { date: "2036-02-30" }],
+			["日付が金曜ではない", { date: NOT_FRIDAY }],
+			["日付が実在しない日付", { date: "2036-02-30" }],
 			["開始日が実在しない日付", { displayFrom: "2036-02-30" }],
 			["終了日が日付の形でない", { displayUntil: "3月20日" }],
 			["本文が空", { body: "" }],
@@ -383,7 +389,7 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			expect(await res.json()).toEqual({ announcements: [] });
 		});
 
-		test("返す項目: id・開催日・本文・開始日・終了日・書いた人の表示名・編集できるか", async () => {
+		test("返す項目: id・日付・本文・開始日・終了日・書いた人の表示名・編集できるか", async () => {
 			await insertDay(DAY);
 			const authorId = await insertUser("森谷", null, "teacher");
 			const id = await insertAnnouncement({
@@ -442,7 +448,7 @@ describe("全体連絡の API（テスト用 DB）", () => {
 				date: DAY,
 				authorId,
 				createdAt: CREATED_AT,
-				displayFrom: "2036-03-05",
+				displayFrom: "2036-03-06",
 				displayUntil: YESTERDAY,
 			});
 			const { cookie } = await signInWithProfile("student");
@@ -454,20 +460,19 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			);
 		});
 
-		test("開始日が空なら、作成日（日本時間）から返す", async () => {
-			await insertDay(DAY);
+		test("開始日が空で、連絡の日付の7日前より後に作成したなら、作成日（日本時間）から返す", async () => {
 			const authorId = await insertUser("森谷", null, "teacher");
 			// 日本時間の今日の 0:00（UTC では前日の 15:00）に作成。日本時間では今日なので返す
 			const createdTodayInTokyo = await insertAnnouncement({
-				date: DAY,
+				date: NEAR_DAY,
 				authorId,
-				createdAt: new Date("2036-03-12T00:00:00+09:00"),
+				createdAt: new Date("2036-03-13T00:00:00+09:00"),
 			});
 			// 日本時間の明日の 0:00（UTC ではまだ今日の 15:00）に作成。UTC の日付で比べると今日になり返してしまう
 			await insertAnnouncement({
-				date: DAY,
+				date: NEAR_DAY,
 				authorId,
-				createdAt: new Date("2036-03-13T00:00:00+09:00"),
+				createdAt: new Date("2036-03-14T00:00:00+09:00"),
 			});
 			const { cookie } = await signInWithProfile("student");
 
@@ -476,32 +481,53 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			expect(await idsOf(res)).toEqual([createdTodayInTokyo]);
 		});
 
-		test("終了日が空なら、開催日の当日まで返す", async () => {
-			await insertDay(TODAY);
-			await insertDay(YESTERDAY);
+		test("開始日が空で、連絡の日付の7日前より前に作成したなら、7日前の当日から返す", async () => {
 			const authorId = await insertUser("森谷", null, "teacher");
-			const seminarToday = await insertAnnouncement({
-				date: TODAY,
-				authorId,
-				createdAt: CREATED_AT,
-			});
-			await insertAnnouncement({
-				date: YESTERDAY,
+			// DAY（3/21）の7日前は 3/14。作成は 3/1
+			const id = await insertAnnouncement({
+				date: DAY,
 				authorId,
 				createdAt: CREATED_AT,
 			});
 			const { cookie } = await signInWithProfile("student");
 
+			// 今日（3/13）は7日前の前日なので返さない
+			const dayBefore = await getCurrent(cookie);
+			// 日本時間の 3/14 0:00（UTC ではまだ 3/13 の 15:00）。今日は日本時間で決めるため返す
+			currentTimeSpy.mockReturnValue(new Date("2036-03-14T00:00:00+09:00"));
+			const onTheDay = await getCurrent(cookie);
+
+			expect(await idsOf(dayBefore)).toEqual([]);
+			expect(await idsOf(onTheDay)).toEqual([id]);
+		});
+
+		test("終了日が空なら、連絡の日付の当日まで返す", async () => {
+			const authorId = await insertUser("森谷", null, "teacher");
+			const endsToday = await insertAnnouncement({
+				date: NEAR_DAY,
+				authorId,
+				createdAt: CREATED_AT,
+			});
+			await insertAnnouncement({
+				date: PAST_DAY,
+				authorId,
+				createdAt: CREATED_AT,
+			});
+			const { cookie } = await signInWithProfile("student");
+
+			// 今日を NEAR_DAY（金曜）にする。PAST_DAY の連絡は終わっている
+			currentTimeSpy.mockReturnValue(new Date("2036-03-14T12:00:00+09:00"));
 			const res = await getCurrent(cookie);
 
-			expect(await idsOf(res)).toEqual([seminarToday]);
+			expect(await idsOf(res)).toEqual([endsToday]);
 		});
 
 		test("今日は日本時間で決める（日本時間の 0:00 をまたぐと、終了日が昨日になった連絡は返さない）", async () => {
 			await insertDay(DAY);
 			const authorId = await insertUser("森谷", null, "teacher");
+			// 開始日が空のため、7日前（3/7）が今日より前の NEAR_DAY に書く
 			const endsToday = await insertAnnouncement({
-				date: DAY,
+				date: NEAR_DAY,
 				authorId,
 				createdAt: CREATED_AT,
 				displayUntil: TODAY,
@@ -509,51 +535,58 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			const { cookie } = await signInWithProfile("student");
 
 			// 日本時間の今日の 23:59（UTC でも今日）
-			currentTimeSpy.mockReturnValue(new Date("2036-03-12T23:59:00+09:00"));
+			currentTimeSpy.mockReturnValue(new Date("2036-03-13T23:59:00+09:00"));
 			const beforeMidnight = await getCurrent(cookie);
 			// 日本時間の明日の 0:00（UTC ではまだ今日の 15:00）
-			currentTimeSpy.mockReturnValue(new Date("2036-03-13T00:00:00+09:00"));
+			currentTimeSpy.mockReturnValue(new Date("2036-03-14T00:00:00+09:00"));
 			const afterMidnight = await getCurrent(cookie);
 
 			expect(await idsOf(beforeMidnight)).toEqual([endsToday]);
 			expect(await idsOf(afterMidnight)).toEqual([]);
 		});
 
-		test("開始日の昇順で並べる。開始日が空なら作成日で並べ、同じ日なら作成した順にする", async () => {
+		test("開始日の昇順で並べる。開始日が空なら作成日と7日前の遅いほうで並べ、同じ日なら作成した順にする", async () => {
 			await insertDay(DAY);
 			const authorId = await insertUser("森谷", null, "teacher");
-			// 実際の開始日: 3/12
+			// 実際の開始日: 3/13
 			const startsMarch12 = await insertAnnouncement({
 				date: DAY,
 				authorId,
-				createdAt: new Date("2036-03-02T10:00:00+09:00"),
+				createdAt: new Date("2036-03-03T10:00:00+09:00"),
 				displayFrom: TODAY,
 			});
-			// 実際の開始日: 3/11（開始日が空なので作成日）。作成は 3/11
+			// 実際の開始日: 3/12（開始日が空で、作成日 3/12 が7日前の 3/7 より後）。作成は 3/12
 			const createdMarch11 = await insertAnnouncement({
-				date: DAY,
+				date: NEAR_DAY,
 				authorId,
-				createdAt: new Date("2036-03-11T09:00:00+09:00"),
+				createdAt: new Date("2036-03-12T09:00:00+09:00"),
 			});
-			// 実際の開始日: 3/11。作成は 3/5 なので、上の連絡より先
+			// 実際の開始日: 3/12。作成は 3/6 なので、上の連絡より先
 			const startsMarch11 = await insertAnnouncement({
 				date: DAY,
 				authorId,
-				createdAt: new Date("2036-03-05T10:00:00+09:00"),
+				createdAt: new Date("2036-03-06T10:00:00+09:00"),
 				displayFrom: YESTERDAY,
 			});
-			// 実際の開始日: 3/10
+			// 実際の開始日: 3/7（開始日が空で、7日前の 3/7 が作成日 3/1 より後）
+			const sevenDaysBefore = await insertAnnouncement({
+				date: NEAR_DAY,
+				authorId,
+				createdAt: CREATED_AT,
+			});
+			// 実際の開始日: 3/11
 			const startsMarch10 = await insertAnnouncement({
 				date: DAY,
 				authorId,
-				createdAt: new Date("2036-03-08T10:00:00+09:00"),
-				displayFrom: "2036-03-10",
+				createdAt: new Date("2036-03-09T10:00:00+09:00"),
+				displayFrom: "2036-03-11",
 			});
 			const { cookie } = await signInWithProfile("student");
 
 			const res = await getCurrent(cookie);
 
 			expect(await idsOf(res)).toEqual([
+				sevenDaysBefore,
 				startsMarch10,
 				startsMarch11,
 				createdMarch11,
@@ -562,10 +595,10 @@ describe("全体連絡の API（テスト用 DB）", () => {
 		});
 
 		describe("isEditable（編集できるか）", () => {
+			// 開始日が空のため、今日表示される NEAR_DAY に書く
 			async function setUpAnnouncementOf(authorId: string) {
-				await insertDay(DAY);
 				return insertAnnouncement({
-					date: DAY,
+					date: NEAR_DAY,
 					authorId,
 					createdAt: CREATED_AT,
 				});
@@ -662,6 +695,20 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			});
 		});
 
+		test("開始日が空で、まだ連絡の日付の7日前になっていない連絡を返す", async () => {
+			const { cookie, userId } = await signInWithProfile("teacher");
+			// DAY（3/21）の7日前は 3/14 で、今日（3/13）より後
+			const id = await insertAnnouncement({
+				date: DAY,
+				authorId: userId,
+				createdAt: CREATED_AT,
+			});
+
+			const res = await getUpcoming(cookie);
+
+			expect(await idsOf(res)).toEqual([id]);
+		});
+
 		test("admin には、全員の表示前の連絡を開始日の昇順で返す", async () => {
 			await insertDay(DAY);
 			const { cookie, userId } = await signInWithProfile("admin");
@@ -670,13 +717,13 @@ describe("全体連絡の API（テスト用 DB）", () => {
 				date: DAY,
 				authorId: otherId,
 				createdAt: CREATED_AT,
-				displayFrom: "2036-03-15",
+				displayFrom: "2036-03-16",
 			});
 			const ownSooner = await insertAnnouncement({
 				date: DAY,
 				authorId: userId,
 				createdAt: CREATED_AT,
-				displayFrom: "2036-03-14",
+				displayFrom: "2036-03-15",
 			});
 
 			const res = await getUpcoming(cookie);
@@ -734,7 +781,7 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			expect(res.status).toBe(401);
 		});
 
-		test("書いた本人は、開催日を含むすべての項目を書き換えられる。作成日時は変わらず、更新日時は変わる", async () => {
+		test("書いた本人は、日付を含むすべての項目を書き換えられる。作成日時は変わらず、更新日時は変わる", async () => {
 			const { cookie, userId } = await signInWithProfile("teacher");
 			const id = await setUpAnnouncementOf(userId);
 
@@ -744,6 +791,7 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			expect(await res.json()).toEqual({ id });
 			const after = await findAnnouncement(id);
 			expect(after).toMatchObject({
+				date: OTHER_DAY,
 				body: "書き換えた本文",
 				displayFrom: TODAY,
 				displayUntil: OTHER_DAY,
@@ -825,31 +873,29 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			});
 		});
 
-		test("開催日でない日付なら 404 と SEMINAR_DAY_NOT_FOUND を返し、内容は変わらない", async () => {
+		test("開催日の行が無い金曜にも書き換えられる", async () => {
 			const { cookie, userId } = await signInWithProfile("teacher");
 			const id = await setUpAnnouncementOf(userId);
 
+			// setUpAnnouncementOf は NEAR_DAY の開催日の行を作らない
 			const res = await patchAnnouncement(
 				id,
-				input({ date: NOT_SEMINAR_DAY, body: "書き換えた本文" }),
+				input({ date: NEAR_DAY }),
 				cookie,
 			);
 
-			expect(res.status).toBe(404);
-			expect(await res.json()).toMatchObject({
-				error: { code: "SEMINAR_DAY_NOT_FOUND" },
-			});
-			expect(await findAnnouncement(id)).toMatchObject({ body: "元の本文" });
+			expect(res.status).toBe(200);
+			expect(await findAnnouncement(id)).toMatchObject({ date: NEAR_DAY });
 		});
 
-		test("他人の連絡で、開催日でない日付も送ったときは、権限の 403 を返す", async () => {
+		test("他人の連絡で、開催日の行が無い金曜を送ったときも、権限の 403 を返し、内容は変わらない", async () => {
 			const authorId = await insertUser("森谷", null, "teacher");
 			const id = await setUpAnnouncementOf(authorId);
 			const { cookie } = await signInWithProfile("teacher");
 
 			const res = await patchAnnouncement(
 				id,
-				input({ date: NOT_SEMINAR_DAY }),
+				input({ date: NEAR_DAY }),
 				cookie,
 			);
 
@@ -857,10 +903,12 @@ describe("全体連絡の API（テスト用 DB）", () => {
 			expect(await res.json()).toMatchObject({
 				error: { code: "FORBIDDEN" },
 			});
+			expect(await findAnnouncement(id)).toMatchObject({ date: DAY });
 		});
 
 		test.each([
 			["開始日が終了日より後", { displayFrom: TOMORROW, displayUntil: TODAY }],
+			["日付が金曜ではない", { date: NOT_FRIDAY }],
 			["本文が空白だけ", { body: "   " }],
 		])(
 			"%s なら 400 と VALIDATION_ERROR を返し、内容は変わらない",

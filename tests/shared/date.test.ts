@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	addDays,
 	addMonths,
 	daysInMonth,
 	fridaysInMonth,
@@ -18,6 +19,25 @@ describe("tokyoDate", () => {
 		expect(now.getUTCDate()).toBe(4);
 
 		expect(tokyoDate(now)).toBe("2032-03-05");
+	});
+});
+
+describe("addDays", () => {
+	test("7日前を返す", () => {
+		expect(addDays("2032-03-12", -7)).toBe("2032-03-05");
+	});
+
+	test("月をまたぐ", () => {
+		expect(addDays("2032-03-05", -7)).toBe("2032-02-27");
+	});
+
+	test("年をまたぐ", () => {
+		expect(addDays("2033-01-07", -7)).toBe("2032-12-31");
+	});
+
+	test("うるう年の2月29日をまたぐ", () => {
+		expect(addDays("2032-02-28", 1)).toBe("2032-02-29");
+		expect(addDays("2032-02-29", 1)).toBe("2032-03-01");
 	});
 });
 

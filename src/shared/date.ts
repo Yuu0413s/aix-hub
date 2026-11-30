@@ -47,6 +47,13 @@ export function utcMidnight(date: string): Date {
 	return new Date(`${date}T00:00:00Z`);
 }
 
+// 日付（YYYY-MM-DD）を count 日ずらす（負の数なら前の日）
+export function addDays(date: string, count: number): string {
+	const shifted = utcMidnight(date);
+	shifted.setUTCDate(shifted.getUTCDate() + count);
+	return shifted.toISOString().slice(0, 10);
+}
+
 // 以下の month は YYYY-MM（isMonth で確かめた値）。計算は UTC の値だけで行う（utcMidnight と同じ理由）
 export function splitMonth(month: string) {
 	return {

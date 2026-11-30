@@ -164,7 +164,7 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 			return rows.length > 0;
 		},
 
-		// date の開催日に連絡を作り、id を返す。開始日が空の連絡は作成日から表示するため、作成日時は省略させない
+		// date（金曜）に連絡を作り、id を返す。開催日の行は要らない。開始日が空の連絡は作成日から表示することがあるため、作成日時は省略させない
 		async insertAnnouncement({
 			date,
 			authorId,
@@ -180,18 +180,10 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 			displayFrom?: string | null;
 			displayUntil?: string | null;
 		}) {
-			const [day] = await testUsers
-				.db()
-				.select({ id: seminarDays.id })
-				.from(seminarDays)
-				.where(eq(seminarDays.date, date));
-			if (!day) {
-				throw new Error(`${date} の開催日がありません`);
-			}
 			const id = createId();
 			await testUsers.db().insert(announcements).values({
 				id,
-				seminarDayId: day.id,
+				date,
 				authorId,
 				body,
 				displayFrom,

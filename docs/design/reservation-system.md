@@ -142,12 +142,16 @@
   - 今日以降に開催日が無いときは「予定されている開催日はありません」と出す
 - ヘッダーには、アプリ名（トップへ）・マイページ・ログアウトを置く。ログインとプロフィール登録が要る画面（登録画面を除く）はすべて、親ルートでヘッダーとログイン確認を共有する（2026-10-29, Issue #8 で決定）。teacher / admin には、マイページの前に発表回数一覧も置く（2026-10-30, Issue #10 で決定）
 - 全体連絡（2026-10-30, Issue #9 で決定）
-  - 連絡は開催日ごとに書く（開催日は必須）。本文は 1〜1000 文字（絵文字1つ = 1文字）で、改行とタブは使える。タイトルは持たない
-  - 表示期間：開始日が空なら作成日（日本時間）から、終了日が空なら開催日まで。編集しても作成日は変わらない（表示を始める日がずれないように）
-  - 開始日と終了日の前後は、両方入っているときだけ API で確かめる（`400 VALIDATION_ERROR`。DB の CHECK 制約も同じ範囲）。空を補ったあとの期間で、これから表示される日が無い連絡は、画面で送らせない
+  - 連絡は日付ごとに書く（日付は必須で、金曜だけ）。本文は 1〜1000 文字（絵文字1つ = 1文字）で、改行とタブは使える。タイトルは持たない
+  - 日付は開催日の行（`seminarDays`）に紐づけず、連絡が日付そのもの（`date`）を持つ。開催日の行は Cron が4週分しか作らないため、紐づけると、1月末の卒論発表会のような何か月も先の行事の連絡を前もって書けない。書くときに開催日の行を作る形にしないのは、Cron が「すでに行がある日」に枠を作らず、その日が予約できなくなるため（2026-11-30, Issue #53 で決定）
+  - 金曜かどうかは、API（`400 VALIDATION_ERROR`）と DB の CHECK 制約の両方で確かめる。過去の日付かどうかはサーバーでは確かめない
+  - 表示期間：開始日が空なら、作成日（日本時間）と連絡の日付の7日前（前の週の金曜）の遅いほうから表示する。終了日が空なら連絡の日付まで。編集しても作成日は変わらない（表示を始める日がずれないように）
+  - 7日前からにするのは、何か月も先の連絡を書いたときに、その間ずっとトップに出続けないようにするため。長く出したい連絡は開始日を入れる。今ある連絡にも同じ既定を当てる（マイグレーションで開始日を埋めない）。開始日が空で日付まで8日以上ある連絡は、トップの一覧から「表示前の連絡」に移る（2026-11-30, Issue #53 で決定）
+  - 開始日と終了日の前後は、両方入っているときだけ API で確かめる（`400 VALIDATION_ERROR`。DB の CHECK 制約も同じ範囲）。空を補ったあとの期間で、これから表示される日が無い連絡は、画面で送らせない。開始日が空で、終了日が連絡の日付の7日前より前のときも、表示される日が無いため送らせない
   - 並び順は、表示を始める日の昇順。同じ日なら作成した順
   - 編集・削除できるのは、書いた本人と admin。書いた本人は、あとで役割が変わっても自分の分を直せる
   - 編集（PATCH）でも、すべての項目を送る（空の開始日・終了日は null）
+  - 書いた人に出す「表示：〜」の期間は、開始日が空なら、表示前の連絡では7日前の日付を、表示中の連絡では終わりの日だけを出す（一覧の API は作成日を返さず、表示中の連絡は作成日と7日前のどちらから始まったか決まらないため。2026-11-30, Issue #53 で決定）
   - 表示前の連絡はトップの一覧に出ないため、「表示前の連絡」として別に出す（teacher は自分の分、admin は全員分。`GET /api/announcements/upcoming`）。役割が変わった人は、自分の表示前の連絡が1件以上あるときだけ出す
   - トップの連絡欄はカレンダーの上に置き、書く・編集する入力欄は連絡欄の中で開く
   - 開催日の候補は、今日以降の開催日（休講日も「（休講）」を付けて選べる）を今月と来月の分から作る。Cron が4週分ずつ作るため2か月分で足りる。過去の開催日かどうかはサーバーでは確かめない
@@ -223,8 +227,8 @@
 
 ```
 users ──< reservations >── slots >── seminarDays
-  │  └──< gradePromotions                  │
-  └──────────< announcements >─────────────┘
+  │  └──< gradePromotions
+  └──< announcements
 ```
 
 | テーブル | 要点 |
@@ -233,7 +237,7 @@ users ──< reservations >── slots >── seminarDays
 | `seminarDays` | `date` UNIQUE、`status`（open / closed）、`closedReason` |
 | `slots` | `period`（3〜6）、開始・終了時刻、`kind`。UNIQUE(seminarDayId, startTime)、CHECK(`startTime < endTime`) |
 | `reservations` | `slotId` UNIQUE で二重予約を防ぐ。取消は物理削除。`status`（reserved / done） |
-| `announcements` | 開催日（`seminarDayId`）・書いた人（`authorId`）・本文（`body`）・表示期間（`displayFrom` / `displayUntil`、任意）。CHECK(`displayFrom <= displayUntil`) |
+| `announcements` | 日付（`date`、金曜だけ。開催日の行には紐づけない）・書いた人（`authorId`）・本文（`body`）・表示期間（`displayFrom` / `displayUntil`、任意）。CHECK(`displayFrom <= displayUntil`)、CHECK(`date` が金曜) |
 | `gradePromotions` | 学年更新の記録。`academicYear` UNIQUE で二重実行を防ぐ |
 
 - 発表回数は列に持たず、`done` の予約の件数で出す
@@ -255,8 +259,8 @@ users ──< reservations >── slots >── seminarDays
 | DELETE | `/api/reservations/:id` | 本人 / admin | 取消。本人でも開始後・「済」なら `409` |
 | GET | `/api/announcements?current` | ログイン済 | 表示期間中の全体連絡 |
 | GET | `/api/announcements/upcoming` | ログイン済 | 編集できる、表示前の全体連絡（teacher は自分の分、admin は全員分） |
-| POST | `/api/announcements` | teacher / admin | 全体連絡の作成。開催日でない日付なら `404 SEMINAR_DAY_NOT_FOUND` |
-| PATCH / DELETE | `/api/announcements/:id` | 書いた本人 / admin | 編集・削除。他人の連絡なら `403`、連絡が無ければ `404 ANNOUNCEMENT_NOT_FOUND`、（PATCH で）開催日でない日付なら `404 SEMINAR_DAY_NOT_FOUND` |
+| POST | `/api/announcements` | teacher / admin | 全体連絡の作成。金曜でない日付なら `400 VALIDATION_ERROR`（開催日の行が無い金曜でも作れる） |
+| PATCH / DELETE | `/api/announcements/:id` | 書いた本人 / admin | 編集・削除。他人の連絡なら `403`、連絡が無ければ `404 ANNOUNCEMENT_NOT_FOUND`、（PATCH で）金曜でない日付なら `400 VALIDATION_ERROR` |
 | GET | `/api/stats/presentations` | teacher / admin | 全員の発表回数 |
 | GET | `/api/admin/grade-promotions` | admin | 今の年度の実行状況（年度・実行できる期間か・実行済みの情報）と対象者の一覧 |
 | POST | `/api/admin/grade-promotions` | admin | 学年更新（卒業する人の開始前の予約を削除）。4月以外は `409 GRADE_PROMOTION_NOT_OPEN`、同じ年度は `409 GRADE_PROMOTION_ALREADY_EXECUTED`、進路の抜けは `409 GRADE_PROMOTION_PATH_REQUIRED`、在籍中の admin が0人になるなら `409 LAST_ADMIN` |
@@ -343,7 +347,7 @@ users ──< reservations >── slots >── seminarDays
 │       ├── grade.ts                 学年の表示・進級の対応表
 │       ├── user-role.ts             役割の一覧と表示名（DB の enum もここから作る）、予約できる役割（RESERVER_ROLES）
 │       ├── profile.ts               表示名の上限・文字数の数え方（全体連絡の本文でも使う。画面でも使うため zod と分ける）、登録時に学年が要るか
-│       ├── announcement.ts          全体連絡の本文の上限（画面でも使うため zod と分ける）
+│       ├── announcement.ts          全体連絡の本文の上限・開始日が空のときに表示を始める日・入力欄で送る前に止める理由（画面でも使うため zod と分ける）
 │       ├── seminar-day.ts           休止理由の上限（画面でも使うため zod と分ける）
 │       ├── academic-calendar.ts     学年暦のファイルの上限・形式、一度に休止にできる日数、候補の種類（画面でも使うため zod と分ける）
 │       ├── api-errors.ts            エラーレスポンスの code の一覧
