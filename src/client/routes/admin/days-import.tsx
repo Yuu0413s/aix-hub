@@ -559,11 +559,13 @@ function CandidateRow({
 				<div className="min-w-0 flex-1">
 					<p className="font-bold">
 						{dateLabel}
-						{candidate.reservationCount > 0 && (
-							<span className="ml-2 font-normal text-danger">
-								予約 {candidate.reservationCount}件
-							</span>
-						)}
+						{/* 件数は0件でも出す（Issue #52「候補ごとに日付・理由・予約の件数を出す」）。
+						    確定すると消える予約があるときだけ、気づけるよう危険な色にする */}
+						<span
+							className={`ml-2 font-normal ${candidate.reservationCount > 0 ? "text-danger" : "text-fg-muted"}`}
+						>
+							予約 {candidate.reservationCount}件
+						</span>
 					</p>
 
 					{isPast ? (
