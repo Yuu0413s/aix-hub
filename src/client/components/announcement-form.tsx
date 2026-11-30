@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { ANNOUNCEMENT_BODY_MAX_LENGTH } from "../../shared/announcement";
+import {
+	ANNOUNCEMENT_BODY_MAX_LENGTH,
+	earliestDefaultDisplayStart,
+} from "../../shared/announcement";
 import { API_ERROR_CODES } from "../../shared/api-errors";
 import { addMonths, isMonth, tokyoDate } from "../../shared/date";
 import { countCharacters } from "../../shared/profile";
@@ -59,7 +62,13 @@ function inputProblem({
 	if (displayFrom !== "" && displayFrom > end) {
 		return "表示開始日は、表示終了日（空なら開催日）と同じ日かそれより前にしてください";
 	}
-	// ここまで来れば、開始日は空か end 以前。開始日が空なら API は作成日（新しく書くなら今日、編集なら今日以前）から表示するため、
+	// 開始日が空なら、API は「作成日」と「連絡の日付の7日前」の遅いほうから表示する（services/announcement.ts）。
+	// 終了日が7日前より前だと、作成日がいつでも表示される日が無い
+	if (displayFrom === "" && end < earliestDefaultDisplayStart(date)) {
+		return "表示終了日を連絡の日付の7日前以降にするか、表示開始日を入れてください";
+	}
+	// ここまで来れば、表示を始める日は end 以前（開始日は end 以前。空なら作成日か7日前で、7日前は end 以前）。
+	// 作成日は、新しく書くなら今日、編集なら今日以前のため、
 	// これから表示される日があるかは、表示される最後の日（end）が今日より前かだけで決まる
 	if (end < today) {
 		return "この期間では、これから表示される日がありません。表示終了日（空なら開催日）を今日以降にしてください";
@@ -83,7 +92,7 @@ export function AnnouncementForm({
 	const seminarDays = useSeminarDayOptions(today, announcement?.date ?? null);
 
 	// 開催日は、選んだ日が候補にあればその日。無ければ候補の先頭（ふだんは一番近い日。編集中は元の開催日のことがある）を選んだことにする。
-	// - 入力中に日をまたいだとき・保存して「開催日が無い」と返され候補を取り直したときは、選んだ日が候補から外れる。
+	// - 入力中に日をまたいだときは、選んだ日が候補から外れる。
 	//   そのとき選択欄は先頭の日を表示するため、選んだ日のまま送ると、見えている日と保存される日が食い違う
 	// - 新しく書くときは、候補がそろうまで空にする。片方の月だけ取れた・前回の結果が残っているときに、その先頭を使うと、
 	//   選択欄が出ていない（利用者が見ていない）日に連絡が付くため、読み込み中・失敗中は空にして「開催日を選んでください」で止める
@@ -138,11 +147,8 @@ export function AnnouncementForm({
 			onDone();
 		},
 		onError: (error) => {
-			// 開催日が無くなった・連絡が消されたときは、候補と一覧を新しくして選び直せるようにする
+			// 連絡が消されたときは、一覧を新しくする
 			const code = error instanceof ApiError ? error.code : null;
-			if (code === API_ERROR_CODES.SEMINAR_DAY_NOT_FOUND) {
-				queryClient.invalidateQueries({ queryKey: ["days"] });
-			}
 			if (code === API_ERROR_CODES.ANNOUNCEMENT_NOT_FOUND) {
 				queryClient.invalidateQueries({ queryKey: ["announcements"] });
 			}
@@ -277,7 +283,7 @@ export function AnnouncementForm({
 					/>
 				</div>
 				<p className="mt-1 text-xs text-fg-muted">
-					開始日が空なら書いた日から、終了日が空なら開催日まで表示します
+					開始日が空なら開催日の7日前（それより後に書いたなら書いた日）から、終了日が空なら開催日まで表示します
 				</p>
 			</fieldset>
 

@@ -9,7 +9,7 @@ import {
 } from "../../shared/schemas";
 import { currentTime } from "../clock";
 import { createDb, type Db } from "../db/client";
-import { announcements, seminarDays, users } from "../db/schema";
+import { announcements, users } from "../db/schema";
 import {
 	type AuthEnv,
 	type AuthUser,
@@ -33,7 +33,7 @@ function findAnnouncements(db: Db, user: AuthUser, condition: SQL) {
 	return db
 		.select({
 			id: announcements.id,
-			date: seminarDays.date,
+			date: announcements.date,
 			body: announcements.body,
 			displayFrom: announcements.displayFrom,
 			displayUntil: announcements.displayUntil,
@@ -42,7 +42,6 @@ function findAnnouncements(db: Db, user: AuthUser, condition: SQL) {
 			isEditable: sql<boolean>`${isAnnouncementEditableBy(user)}`,
 		})
 		.from(announcements)
-		.innerJoin(seminarDays, eq(seminarDays.id, announcements.seminarDayId))
 		.innerJoin(users, eq(users.id, announcements.authorId))
 		.where(condition)
 		.orderBy(...announcementDisplayOrder());
@@ -51,10 +50,6 @@ function findAnnouncements(db: Db, user: AuthUser, condition: SQL) {
 const announcementNotFound = errorBody(
 	API_ERROR_CODES.ANNOUNCEMENT_NOT_FOUND,
 	"連絡が見つかりません",
-);
-const seminarDayNotFound = errorBody(
-	API_ERROR_CODES.SEMINAR_DAY_NOT_FOUND,
-	"この日は開催日ではありません",
 );
 const forbidden = errorBody(
 	API_ERROR_CODES.FORBIDDEN,
@@ -93,15 +88,12 @@ export const announcementRoutes = new Hono<AuthEnv>()
 		requireRole("teacher", "admin"),
 		validateJson(announcementInputSchema),
 		async (c) => {
-			const result = await createAnnouncement(createDb(c.env.DATABASE_URL), {
+			const { id } = await createAnnouncement(createDb(c.env.DATABASE_URL), {
 				input: c.req.valid("json"),
 				authorId: c.get("user").id,
 				now: currentTime(),
 			});
-			if (!result.ok) {
-				return c.json(seminarDayNotFound, 404);
-			}
-			return c.json({ id: result.id });
+			return c.json({ id });
 		},
 	)
 	// 書いた本人なら役割が変わっていても直せるため、役割では絞らない（services/announcement.ts の isAnnouncementEditableBy）
@@ -126,8 +118,6 @@ export const announcementRoutes = new Hono<AuthEnv>()
 					return c.json(announcementNotFound, 404);
 				case "FORBIDDEN":
 					return c.json(forbidden, 403);
-				case "SEMINAR_DAY_NOT_FOUND":
-					return c.json(seminarDayNotFound, 404);
 			}
 		},
 	)

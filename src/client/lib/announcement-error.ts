@@ -9,8 +9,6 @@ export function announcementErrorMessage(error: unknown) {
 			return "ログインの有効期限が切れました。ページを再読み込みして、ログインし直してください";
 		case API_ERROR_CODES.VALIDATION_ERROR:
 			return "入力内容を確認してください";
-		case API_ERROR_CODES.SEMINAR_DAY_NOT_FOUND:
-			return "選んだ日は開催日ではなくなりました。開催日を選び直してください";
 		case API_ERROR_CODES.ANNOUNCEMENT_NOT_FOUND:
 			return "この連絡はすでに削除されています";
 		case API_ERROR_CODES.FORBIDDEN:

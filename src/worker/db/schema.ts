@@ -168,21 +168,21 @@ export const reservations = pgTable("reservations", {
 		.$onUpdate(() => new Date()),
 });
 
-// 全体連絡。開催日ごとに書き、表示期間中はトップに出す（設計メモ「全体連絡」）
+// 全体連絡。金曜の日付ごとに書き、表示期間中はトップに出す（設計メモ「全体連絡」）
 export const announcements = pgTable(
 	"announcements",
 	{
 		id: text().primaryKey(),
-		seminarDayId: text()
-			.notNull()
-			.references(() => seminarDays.id, { onDelete: "restrict" }),
+		// 連絡を書く日（金曜だけ）。開催日の行（seminarDays）には紐づけない。
+		// 開催日の行は Cron が4週分しか作らないため、紐づけると何か月も先の行事の連絡を前もって書けない（2026-11-30, Issue #53 で決定）
+		date: date().notNull(),
 		authorId: text()
 			.notNull()
 			.references(() => users.id, { onDelete: "restrict" }),
 		body: text().notNull(),
-		// 空なら作成日（日本時間）から表示する
+		// 空なら、作成日（日本時間）と連絡の日付の7日前の遅いほうから表示する（services/announcement.ts）
 		displayFrom: date(),
-		// 空なら開催日まで表示する
+		// 空なら連絡の日付まで表示する
 		displayUntil: date(),
 		// 表示を始める日の判断に使うため、記録するだけの時刻と違い、API の現在時刻（now）を入れる（testing.md「現在時刻」）
 		createdAt: timestamptz().notNull().defaultNow(),
@@ -197,6 +197,12 @@ export const announcements = pgTable(
 		check(
 			"announcements_displayFrom_displayUntil_check",
 			sql`${table.displayFrom} <= ${table.displayUntil}`,
+		),
+		// 金曜だけ。API の入力の検証（shared/schemas.ts の isFriday）を通らない書き込みでも、金曜以外の連絡を残さないため。
+		// isodow は月曜=1〜日曜=7 で、タイムゾーンを持たない date から決まる
+		check(
+			"announcements_date_friday_check",
+			sql`extract(isodow from ${table.date}) = 5`,
 		),
 	],
 );

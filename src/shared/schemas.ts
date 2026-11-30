@@ -76,8 +76,9 @@ const nullableDate = z.string().refine(isDate).nullable();
 // DB の CHECK 制約で弾かれて 500 になるため。空の開始日・終了日は null を明示して送る（送り忘れと区別するため）
 export const announcementInputSchema = z
 	.strictObject({
-		// 連絡を書く開催日
-		date: z.string().refine(isDate),
+		// 連絡を書く日。開催日の行が無い先の金曜でも書ける（2026-11-30, Issue #53 で決定）。
+		// 金曜以外は DB の CHECK 制約でも断る（db/schema.ts）
+		date: z.string().refine((value) => isDate(value) && isFriday(value)),
 		body: announcementBody,
 		displayFrom: nullableDate,
 		displayUntil: nullableDate,
