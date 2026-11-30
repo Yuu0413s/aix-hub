@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import {
-	addDays,
+	announcementInitialMonth,
+	announcementSelectableMonths,
+	clampAnnouncementMonth,
+	isSelectableAnnouncementDate,
+} from "../../shared/announcement";
+import {
 	addMonths,
 	daysInMonth,
-	FRIDAY,
-	isFriday,
 	isMonth,
 	utcMidnight,
 } from "../../shared/date";
@@ -13,31 +16,6 @@ import { formatDate, formatMonth, WEEKDAY_LABELS } from "../lib/format-date";
 import { monthDaysQueryOptions } from "../lib/month-days-query";
 import { useWeekStart } from "../lib/week-start";
 import { INPUT_CLASS, TEXT_LINK_CLASS } from "./class-names";
-
-// 今月を含めて何か月分を選べるようにするか（11月なら翌年の11月まで）。
-// 開催日の行は Cron が4週分しか作らないが、連絡は開催日の行が無い先の金曜にも書ける（2026-11-30, Issue #53 で決定）
-const SELECTABLE_MONTH_COUNT = 13;
-
-// 選べる最後の月（今月から数える）。2099年12月より先は API が受け付けない（shared/date.ts の MONTH_PATTERN）ため、そこで止める
-function lastSelectableMonth(today: string) {
-	const month = addMonths(today.slice(0, 7), SELECTABLE_MONTH_COUNT - 1);
-	return isMonth(month) ? month : "2099-12";
-}
-
-// 選べる最初の月。今日以降で一番近い金曜（今日が金曜なら今日）の月。
-// 月末の金曜を過ぎると今月には押せる日が無いため、今月から始めると、開いたときに押せる日の無い月が出てしまう
-function firstSelectableMonth(today: string) {
-	const daysUntilFriday = (FRIDAY - utcMidnight(today).getUTCDay() + 7) % 7;
-	return addDays(today, daysUntilFriday).slice(0, 7);
-}
-
-// カレンダーを開いたときに出す月。選んでいる日が選べる範囲の月ならその月、範囲の外（編集中の過去の日など）や未選択なら最初の月
-function initialMonth(value: string, firstMonth: string, lastMonth: string) {
-	const month = value.slice(0, 7);
-	return value !== "" && month >= firstMonth && month <= lastMonth
-		? month
-		: firstMonth;
-}
 
 // 全体連絡の日付を選ぶ欄。押すと下にカレンダーが開き、今日（日本時間）以降の金曜だけを押せる。
 // 浮かせて重ねる形にしないのは、幅 375px の画面でもはみ出さず、フォームの流れのまま読めるようにするため
@@ -57,12 +35,14 @@ export function AnnouncementDatePicker({
 	disabled: boolean;
 }) {
 	const [weekStart] = useWeekStart();
-	const firstMonth = firstSelectableMonth(today);
-	const lastMonth = lastSelectableMonth(today);
+	// 押せる日が1日も無い（2099年12月の最後の金曜を過ぎた）なら null
+	const months = announcementSelectableMonths(today);
 	const [isOpen, setIsOpen] = useState(false);
+	// 開いたときに選んだ月。表示する月は、範囲に収めてから使う（開いたまま日をまたぐと範囲が変わるため。shownMonth）
 	const [month, setMonth] = useState(() =>
-		initialMonth(value, firstMonth, lastMonth),
+		months ? announcementInitialMonth(value, months) : "",
 	);
+	const shownMonth = months ? clampAnnouncementMonth(month, months) : null;
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const panelRef = useRef<HTMLFieldSetElement>(null);
 
@@ -73,10 +53,13 @@ export function AnnouncementDatePicker({
 		...monthDaysQueryOptions(valueMonth),
 		enabled: isMonth(valueMonth),
 	});
+	// 再取得に失敗しても TanStack Query は前回の data を残すため、失敗中は添えない（カレンダーの印と同じ条件にする）
 	const isValueClosed =
-		valueMonthQuery.data?.days.some(
+		!valueMonthQuery.isError &&
+		(valueMonthQuery.data?.days.some(
 			(day) => day.date === value && day.status === "closed",
-		) ?? false;
+		) ??
+			false);
 
 	// 開いたら、カレンダーの中にフォーカスを移す（キーボードだけで、すぐに日を選べるように）。
 	// 選んでいる日のボタンがあればそこ、無ければ最初に押せる日、それも無ければ月を移るボタン
@@ -93,7 +76,9 @@ export function AnnouncementDatePicker({
 	}, [isOpen]);
 
 	function open() {
-		setMonth(initialMonth(value, firstMonth, lastMonth));
+		if (months) {
+			setMonth(announcementInitialMonth(value, months));
+		}
 		setIsOpen(true);
 	}
 
@@ -104,6 +89,10 @@ export function AnnouncementDatePicker({
 	}
 
 	function select(date: string) {
+		// 保存中は fieldset ごと押せなくしているが、念のためここでも受け付けない（送った日付と画面の日付が食い違わないように）
+		if (disabled) {
+			return;
+		}
 		onChange(date);
 		close();
 	}
@@ -143,23 +132,29 @@ export function AnnouncementDatePicker({
 			{isOpen && (
 				// fieldset と legend で、カレンダーのまとまりだと読み上げで分かるようにする。
 				// モーダルにしない（背景の入力欄を止めない）ため、<dialog> は使わない
+				// 保存中（disabled）は、中のボタン（日・月の移動・閉じる）をすべて押せなくする。
+				// 押せると、送った日付と画面の日付が食い違い、保存のあとに最後に選んだ日が失われるため
 				<fieldset
 					ref={panelRef}
 					id={panelId}
+					disabled={disabled}
 					onKeyDown={handleKeyDown}
 					className="mt-2 rounded border border-line p-2"
 				>
 					<legend className="sr-only">日付を選ぶカレンダー</legend>
-					<CalendarMonth
-						month={month}
-						firstMonth={firstMonth}
-						lastMonth={lastMonth}
-						onMonthChange={setMonth}
-						value={value}
-						today={today}
-						weekStartIndex={weekStart === "sunday" ? 0 : 1}
-						onSelect={select}
-					/>
+					{months && shownMonth ? (
+						<CalendarMonth
+							month={shownMonth}
+							months={months}
+							onMonthChange={setMonth}
+							value={value}
+							today={today}
+							weekStartIndex={weekStart === "sunday" ? 0 : 1}
+							onSelect={select}
+						/>
+					) : (
+						<p className="text-sm text-fg-muted">選べる日付がありません</p>
+					)}
 					<div className="mt-2 flex justify-end">
 						<button
 							type="button"
@@ -178,8 +173,7 @@ export function AnnouncementDatePicker({
 // カレンダーの1か月分。開いている間だけ描き、その月の開催日（休講の印に使う）を取る
 function CalendarMonth({
 	month,
-	firstMonth,
-	lastMonth,
+	months,
 	onMonthChange,
 	value,
 	today,
@@ -187,8 +181,8 @@ function CalendarMonth({
 	onSelect,
 }: {
 	month: string;
-	firstMonth: string;
-	lastMonth: string;
+	// 移れる月の範囲（両端を含む）
+	months: { first: string; last: string };
 	onMonthChange: (month: string) => void;
 	value: string;
 	today: string;
@@ -226,7 +220,7 @@ function CalendarMonth({
 				<button
 					type="button"
 					onClick={() => onMonthChange(previousMonth)}
-					disabled={month <= firstMonth}
+					disabled={month <= months.first}
 					aria-label={`前の月（${formatMonth(previousMonth)}）`}
 					className="rounded px-3 py-1 text-sm hover:bg-surface-muted disabled:opacity-40"
 				>
@@ -239,7 +233,7 @@ function CalendarMonth({
 				<button
 					type="button"
 					onClick={() => onMonthChange(nextMonth)}
-					disabled={month >= lastMonth}
+					disabled={month >= months.last}
 					aria-label={`次の月（${formatMonth(nextMonth)}）`}
 					className="rounded px-3 py-1 text-sm hover:bg-surface-muted disabled:opacity-40"
 				>
@@ -278,7 +272,7 @@ function CalendarMonth({
 				{dates.map((date) => {
 					const dayNumber = Number(date.slice(8));
 					// 押せるのは今日（日本時間）以降の金曜だけ。開催日の行が無い先の金曜も押せる
-					if (!isFriday(date) || date < today) {
+					if (!isSelectableAnnouncementDate(date, today)) {
 						return (
 							<div
 								key={date}

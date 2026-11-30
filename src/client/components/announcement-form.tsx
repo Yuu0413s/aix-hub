@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import {
 	ANNOUNCEMENT_BODY_MAX_LENGTH,
 	announcementBodyLength,
+	announcementFormDate,
 	announcementInputProblem,
 } from "../../shared/announcement";
 import { API_ERROR_CODES } from "../../shared/api-errors";
@@ -37,13 +38,13 @@ export function AnnouncementForm({
 	const today = tokyoDate(new Date());
 
 	// 連絡の日付。新しく書くときは空から始め、利用者がカレンダーで選ぶ（見ていない日に連絡が付かないよう、勝手に選ばない）。
-	// 編集中の連絡の元の日付は、過去や選べる範囲の外でも、選び直さずにそのまま保存できる。
-	// それ以外で今日より前の日（入力中に日をまたいで過ぎた日）は、カレンダーで押せない日のため、選んでいないことにして選び直してもらう
+	// 編集中の元の日付と、入力中に日をまたいで過ぎた日の扱いは announcementFormDate（shared/announcement.ts）
 	const [selectedDate, setSelectedDate] = useState(announcement?.date ?? "");
-	const date =
-		selectedDate === announcement?.date || selectedDate >= today
-			? selectedDate
-			: "";
+	const date = announcementFormDate({
+		selectedDate,
+		originalDate: announcement?.date ?? null,
+		today,
+	});
 	const [body, setBody] = useState(announcement?.body ?? "");
 	// 日付の入力欄は空のとき "" を返すため、"" を「指定なし」として持ち、送るときに null にする
 	const [displayFrom, setDisplayFrom] = useState(
