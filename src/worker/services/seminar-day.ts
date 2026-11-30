@@ -1,4 +1,4 @@
-import { eq, inArray, notExists, type SQL, sql } from "drizzle-orm";
+import { asc, eq, inArray, notExists, type SQL, sql } from "drizzle-orm";
 import { FRIDAY, tokyoDate, utcMidnight } from "../../shared/date";
 import {
 	SCHEDULE_TEMPLATE,
@@ -99,6 +99,57 @@ export async function generateSeminarDays(
 	return createdDays.map((day) => day.date).sort();
 }
 
+type ClosedDay = { date: string; closedReason: string | null };
+
+// 休止の2つの SQL。1日ずつの休止（updateSeminarDayStatus）と、まとめての休止（closeSeminarDays）で同じものを使う
+// （「開始後の予約は残す」などの条件を片方だけ直し、休止の結果が食い違わないように）
+
+// 行が無ければ closed で作り、あれば closed にして理由を上書きする（Cron と同じく date の UNIQUE を使う）。
+// 行を更新するときに行ロックが掛かり、予約の INSERT（services/reservation.ts の FOR SHARE）はこの batch の終わりを待つ。
+// 1文の複数行 INSERT ... ON CONFLICT は同じ行を2回更新できないため、days の日付は重ならないこと（API は shared/schemas.ts で確かめる）
+function upsertClosedDays(db: Db, days: ClosedDay[]) {
+	return db
+		.insert(seminarDays)
+		.values(
+			days.map((day) => ({
+				id: createId(),
+				date: day.date,
+				status: "closed" as const,
+				closedReason: day.closedReason,
+			})),
+		)
+		.onConflictDoUpdate({
+			target: seminarDays.date,
+			set: { status: "closed", closedReason: sql`excluded."closedReason"` },
+		})
+		.returning({
+			date: seminarDays.date,
+			status: seminarDays.status,
+			closedReason: seminarDays.closedReason,
+		});
+}
+
+// dates の日の、開始前の枠の予約を消す。枠は消さない（再開したときにそのまま使う）。
+// 今日を休止するとき、開始時刻を過ぎた枠の予約は発表済みでもまだ reserved のまま（「済」にするのは翌日の Cron）で、
+// 消すと発表回数が減るため残す（2026-10-30, Issue #11 のレビューで決定）
+function deleteNotStartedReservations(db: Db, dates: string[], now: Date) {
+	return db
+		.delete(reservations)
+		.where(
+			inArray(
+				reservations.slotId,
+				db
+					.select({ id: slots.id })
+					.from(slots)
+					.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
+					.where(
+						sql`${inArray(seminarDays.date, dates)} and ${isNotStarted(now)}`,
+					),
+			),
+		)
+		.returning({ id: reservations.id });
+}
+
 export type SeminarDayStatusInput =
 	| { status: "closed"; closedReason: string | null }
 	| { status: "open"; closedReason: null };
@@ -130,45 +181,17 @@ export async function updateSeminarDayStatus(
 	// 過去の記録を書き換えないため、今日より前の日は変えない（2026-10-30, Issue #11 で決定）。例えば、
 	// - 実施した日を休止すると、「済」の予約と発表回数が残ったまま「休講」と表示され、記録が食い違う
 	// - 再開すると、枠の無い過去の日に時間割の枠を作ってしまう
-	// 過去の日はどの枠も開始済みのため、休止しても予約は消えない（下の DELETE は開始前の枠だけを対象にする）。
+	// 過去の日はどの枠も開始済みのため、休止しても予約は消えない（deleteNotStartedReservations は開始前の枠だけを対象にする）。
 	// 引数の値どうしを比べるだけで DB は見ないため、確かめてから書き込むまでの間に結果が変わることはない
 	if (date < tokyoDate(now)) {
 		return { ok: false, reason: "SEMINAR_DAY_PAST" };
 	}
 
-	// 行が無ければ作り、あれば状態と理由を上書きする（Cron と同じく date の UNIQUE を使う）。
-	// 行を更新するときに行ロックが掛かり、予約の INSERT（services/reservation.ts の FOR SHARE）はこの batch の終わりを待つ
-	const upsertDay = db
-		.insert(seminarDays)
-		.values({ id: createId(), date, ...input })
-		.onConflictDoUpdate({ target: seminarDays.date, set: input })
-		.returning({
-			date: seminarDays.date,
-			status: seminarDays.status,
-			closedReason: seminarDays.closedReason,
-		});
-
 	// 開催日の更新と予約の削除・枠の作成は batch で送り、両方成功するか両方失敗するかのどちらかにする（設計メモ リスク1）
 	if (input.status === "closed") {
 		const [days, deleted] = await db.batch([
-			upsertDay,
-			// 今日を休止するとき、開始時刻を過ぎた枠の予約は発表済みでもまだ reserved のまま（「済」にするのは翌日の Cron）で、
-			// 消すと発表回数が減るため残す（2026-10-30, Issue #11 のレビューで決定）
-			db
-				.delete(reservations)
-				.where(
-					inArray(
-						reservations.slotId,
-						db
-							.select({ id: slots.id })
-							.from(slots)
-							.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
-							.where(
-								sql`${eq(seminarDays.date, date)} and ${isNotStarted(now)}`,
-							),
-					),
-				)
-				.returning({ id: reservations.id }),
+			upsertClosedDays(db, [{ date, closedReason: input.closedReason }]),
+			deleteNotStartedReservations(db, [date], now),
 		]);
 		return {
 			ok: true,
@@ -183,7 +206,16 @@ export async function updateSeminarDayStatus(
 		...slot,
 	}));
 	const [days] = await db.batch([
-		upsertDay,
+		// 行が無ければ open で作り、あれば open にして理由を消す（upsertClosedDays と同じく date の UNIQUE を使う）
+		db
+			.insert(seminarDays)
+			.values({ id: createId(), date, ...input })
+			.onConflictDoUpdate({ target: seminarDays.date, set: input })
+			.returning({
+				date: seminarDays.date,
+				status: seminarDays.status,
+				closedReason: seminarDays.closedReason,
+			}),
 		// 枠が1つでもある日には足さない（管理者が編集した枠と、時間割の元の枠が両方残らないように）。
 		// 2人が同時に再開して両方が「枠が無い」と見ても、2回目の分は UNIQUE(seminarDayId, startTime) にぶつかって入らない。
 		// and() は条件が無いと undefined を返す型のため、2つの条件を直接つなぐ（routes/announcements.ts と同じ）
@@ -199,6 +231,86 @@ export async function updateSeminarDayStatus(
 		).onConflictDoNothing(),
 	]);
 	return { ok: true, day: firstDay(days), deletedReservationCount: 0 };
+}
+
+export type CloseSeminarDaysResult =
+	| {
+			ok: true;
+			// 休止にした日（前が open の日と、行の無い日）の数
+			closedDayCount: number;
+			// 前から休止で、理由を変えた日の数（null と文字の理由は違うとみなす）。前と同じ理由の日はどちらにも数えない
+			reasonChangedDayCount: number;
+			deletedReservationCount: number;
+	  }
+	| { ok: false; reason: "SEMINAR_DAY_PAST"; dates: string[] };
+
+// 学年暦から選んだ日をまとめて休止にする。各日は1日ずつの休止と同じ扱い（upsertClosedDays・deleteNotStartedReservations）。
+// 全部成功か、何もしないかのどちらかにする。日ごとに送ると、途中で失敗したときに一部の日だけ休止になるため、1回の batch で送る
+// （neon-http では db.transaction() が使えず、batch が1つのトランザクションとして動く。設計メモ リスク1）
+export async function closeSeminarDays(
+	db: Db,
+	{ days, now }: { days: ClosedDay[]; now: Date },
+): Promise<CloseSeminarDaysResult> {
+	// 今日より前の日の扱いは updateSeminarDayStatus と同じ。1日でもあれば書き込む前に全部返す（admin がどの日を外せばよいか分かるように）
+	const today = tokyoDate(now);
+	const pastDates = days
+		.map((day) => day.date)
+		.filter((date) => date < today)
+		.sort();
+	if (pastDates.length > 0) {
+		return { ok: false, reason: "SEMINAR_DAY_PAST", dates: pastDates };
+	}
+	// 空の配列で insert すると Drizzle が例外を投げる
+	if (days.length === 0) {
+		return {
+			ok: true,
+			closedDayCount: 0,
+			reasonChangedDayCount: 0,
+			deletedReservationCount: 0,
+		};
+	}
+
+	// ロックを取る順を日付の順にそろえる（2人が同時にまとめて休止しても、互いに待ち合って止まらないように）
+	const sortedDays = [...days].sort((a, b) => (a.date < b.date ? -1 : 1));
+	const dates = sortedDays.map((day) => day.date);
+	// 書き込む直前の状態を同じ batch の中で FOR UPDATE で読み、日数を数える（別のリクエストで読むと、書くまでの間に状態が変わり数がずれる）。
+	// 行の無い日はロックできないため、2人が同じ未作成の日を同時に確定すると、2人目の結果も「休止にした日」に数える。
+	// データは正しく、ずれるのは2人目の画面の件数だけで、運用で起きないため対策しない（2026-11-27, Issue #52 で決定）。
+	// すでに休止の日にも予約を消す SQL を流す。休止の日には新しい予約が入らないため、ふつうは 0 件になる
+	const [previousDays, , deleted] = await db.batch([
+		db
+			.select({
+				date: seminarDays.date,
+				status: seminarDays.status,
+				closedReason: seminarDays.closedReason,
+			})
+			.from(seminarDays)
+			.where(inArray(seminarDays.date, dates))
+			.orderBy(asc(seminarDays.date))
+			.for("update"),
+		upsertClosedDays(db, sortedDays),
+		deleteNotStartedReservations(db, dates, now),
+	]);
+
+	const previousDaysByDate = new Map(
+		previousDays.map((previous) => [previous.date, previous]),
+	);
+	let closedDayCount = 0;
+	let reasonChangedDayCount = 0;
+	for (const day of sortedDays) {
+		const previous = previousDaysByDate.get(day.date);
+		if (!previous || previous.status === "open") {
+			closedDayCount++;
+		} else if (previous.closedReason !== day.closedReason) {
+			reasonChangedDayCount++;
+		}
+	}
+	return {
+		ok: true,
+		closedDayCount,
+		reasonChangedDayCount,
+		deletedReservationCount: deleted.length,
+	};
 }
 
 // upsert は必ず1行を返すが、配列の要素は型の上では undefined がありうる（noUncheckedIndexedAccess）ため、ここで確かめる

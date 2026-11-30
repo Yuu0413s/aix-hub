@@ -6,7 +6,9 @@ type LogEvent =
 	| "betterAuthLog"
 	| "cronSeminarDaysCreated"
 	| "cronReservationsMarkedDone"
-	| "cronTaskFailed";
+	| "cronTaskFailed"
+	| "academicCalendarReadFailed"
+	| "academicCalendarFileDeleteFailed";
 
 // Error などのオブジェクトは JSON にすると {} になり中身が消えるため、値は文字列・数値・文字列の配列に限る。
 // 伏せる処理（maskSecrets）は呼び出し側で済ませ、伏せたあとの文字列を渡す

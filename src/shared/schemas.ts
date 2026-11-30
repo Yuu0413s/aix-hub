@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+	ACADEMIC_CALENDAR_MAX_BYTES,
+	ACADEMIC_CALENDAR_MIME_TYPES,
+	CLOSE_DAYS_MAX,
+} from "./academic-calendar";
 import { ANNOUNCEMENT_BODY_MAX_LENGTH } from "./announcement";
 import {
 	CONFERENCE_MULTI_LINE_MAX_LENGTH,
@@ -93,9 +98,11 @@ export const currentAnnouncementsQuerySchema = z.object({
 export const announcementParamSchema = z.object({ id });
 
 // 管理者が休止・再開する日付。開催日は毎週金曜のため、金曜以外は受け付けない
-export const adminDayParamSchema = z.object({
-	date: z.string().refine((value) => isDate(value) && isFriday(value)),
-});
+const seminarDayDate = z
+	.string()
+	.refine((value) => isDate(value) && isFriday(value));
+
+export const adminDayParamSchema = z.object({ date: seminarDayDate });
 
 const closedReason = z
 	.string()
@@ -116,6 +123,35 @@ export const seminarDayStatusInputSchema = z.discriminatedUnion("status", [
 		closedReason: z.null(),
 	}),
 ]);
+
+// 学年暦の読み込み。ファイルの形式はブラウザが付けた値で、送り手が自由に変えられるため、
+// ここで形式を確かめたうえで、routes/admin.ts で先頭のバイトが形式と合うかも確かめる。
+// z.file() は使わない（返す型が Workers の型定義の File とつながらず、arrayBuffer() が無い型になるため）
+export const academicCalendarFormSchema = z.object({
+	file: z
+		.instanceof(File)
+		.refine((file) => file.size <= ACADEMIC_CALENDAR_MAX_BYTES)
+		.refine((file) =>
+			(ACADEMIC_CALENDAR_MIME_TYPES as readonly string[]).includes(file.type),
+		),
+});
+
+// 学年暦から選んだ日のまとめての休止。理由は1日ずつの休止と同じ検証で、空なら null を明示して送る。
+// 同じ日付が2回あると、どちらの理由で保存したかが分からない（複数行の INSERT ... ON CONFLICT も同じ行を2回更新できず 500 になる）ため受け付けない
+export const closeSeminarDaysInputSchema = z.strictObject({
+	days: z
+		.array(
+			z.strictObject({
+				date: seminarDayDate,
+				closedReason: closedReason.nullable(),
+			}),
+		)
+		.min(1)
+		.max(CLOSE_DAYS_MAX)
+		.refine(
+			(days) => new Set(days.map(({ date }) => date)).size === days.length,
+		),
+});
 
 export const adminSlotParamSchema = z.object({ id });
 

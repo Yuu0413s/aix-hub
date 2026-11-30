@@ -1,9 +1,16 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import {
+	ACADEMIC_CALENDAR_MAX_BYTES,
+	type AcademicCalendarMimeType,
+} from "../../shared/academic-calendar";
 import { API_ERROR_CODES, errorBody } from "../../shared/api-errors";
 import {
+	academicCalendarFormSchema,
 	adminDayParamSchema,
 	adminSlotParamSchema,
 	adminUserParamSchema,
+	closeSeminarDaysInputSchema,
 	gradePromotionInputSchema,
 	seminarDayStatusInputSchema,
 	slotInputSchema,
@@ -11,15 +18,47 @@ import {
 } from "../../shared/schemas";
 import { currentTime } from "../clock";
 import { createDb } from "../db/client";
+import { createGeminiClient } from "../gemini";
 import { type AuthEnv, requireAuth, requireRole } from "../middleware/auth";
+import {
+	buildClosureCandidates,
+	listClosureCandidates,
+	readAcademicCalendar,
+} from "../services/academic-calendar";
 import {
 	executeGradePromotion,
 	getGradePromotionStatus,
 } from "../services/grade-promotion";
-import { updateSeminarDayStatus } from "../services/seminar-day";
+import {
+	closeSeminarDays,
+	updateSeminarDayStatus,
+} from "../services/seminar-day";
 import { updateSlot } from "../services/slot";
 import { listUsers, updateUserRole } from "../services/user";
-import { validateJson, validateParam } from "../validator";
+import { validateForm, validateJson, validateParam } from "../validator";
+
+// 学年暦のファイルの先頭のバイト。ファイルの形式はブラウザが付けた値で、送り手が自由に変えられるため、中身でも確かめる
+// （形式が違うファイルを Gemini に送ると、Gemini の回数を無駄に使う）
+const FILE_SIGNATURES: Record<AcademicCalendarMimeType, number[]> = {
+	// %PDF-
+	"application/pdf": [0x25, 0x50, 0x44, 0x46, 0x2d],
+	"image/jpeg": [0xff, 0xd8, 0xff],
+	"image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+};
+
+// mimeType は academicCalendarFormSchema で確かめた値
+function isFileSignatureMatching(bytes: ArrayBuffer, mimeType: string) {
+	const signature = FILE_SIGNATURES[mimeType as AcademicCalendarMimeType];
+	if (!signature) {
+		return false;
+	}
+	const head = new Uint8Array(
+		bytes,
+		0,
+		Math.min(bytes.byteLength, signature.length),
+	);
+	return signature.every((byte, index) => head[index] === byte);
+}
 
 // 管理画面の API。admin だけが使える（設計メモ「役割」）。
 // 表示名は使わないため、発表回数一覧（routes/stats.ts）と同じく requireProfile は掛けない
@@ -55,6 +94,138 @@ export const adminRoutes = new Hono<AuthEnv>()
 			});
 		},
 	)
+	// 学年暦のファイルを Gemini で読み、休止の候補を返す。何も書き込まない（休止にするのは /days/close）。
+	// ファイルはどこにも保存しない（Gemini の Files API に送り、読み取りが終わったら消す。gemini.ts）
+	.post(
+		"/days/import",
+		// 大きな本文を全部読んでから断ると、Workers のメモリ（128MB）を使うため、上限を超えたら読むのをやめる。
+		// 上限はファイルの上限に、フォームの区切りなどの分（64KB）を足したもの。api.md の「入力の検証エラーは 400」に合わせ、413 ではなく 400 にする
+		bodyLimit({
+			maxSize: ACADEMIC_CALENDAR_MAX_BYTES + 64 * 1024,
+			onError: (c) =>
+				c.json(
+					errorBody(
+						API_ERROR_CODES.VALIDATION_ERROR,
+						"入力内容を確認してください",
+					),
+					400,
+				),
+		}),
+		validateForm(academicCalendarFormSchema),
+		async (c) => {
+			const { file } = c.req.valid("form");
+			const bytes = await file.arrayBuffer();
+			if (!isFileSignatureMatching(bytes, file.type)) {
+				return c.json(
+					errorBody(
+						API_ERROR_CODES.VALIDATION_ERROR,
+						"入力内容を確認してください",
+					),
+					400,
+				);
+			}
+
+			const apiKey = c.env.GEMINI_API_KEY;
+			if (!apiKey) {
+				return c.json(
+					errorBody(
+						API_ERROR_CODES.ACADEMIC_CALENDAR_NOT_CONFIGURED,
+						"学年暦の読み取りが設定されていません。管理者に連絡してください",
+					),
+					503,
+				);
+			}
+
+			const now = currentTime();
+			const read = await readAcademicCalendar(
+				createGeminiClient({ apiKey, model: c.env.GEMINI_MODEL }),
+				{ bytes, mimeType: file.type },
+			);
+			// ステータスは、送り直して変わるかで分ける（画面は 4xx か 5xx かでやり直すかを決める。client/lib/api.ts の isClientError）。
+			// ファイルの中身の問題は 4xx（422 は使わない規約のため 400）、混雑は時間をおけば通るため 5xx
+			if (!read.ok) {
+				switch (read.reason) {
+					case "NOT_CONFIGURED":
+						return c.json(
+							errorBody(
+								API_ERROR_CODES.ACADEMIC_CALENDAR_NOT_CONFIGURED,
+								"学年暦の読み取りが設定されていません。管理者に連絡してください",
+							),
+							503,
+						);
+					case "RATE_LIMITED":
+						return c.json(
+							errorBody(
+								API_ERROR_CODES.ACADEMIC_CALENDAR_RATE_LIMITED,
+								"読み取りの回数の上限に達しました。時間をおいてやり直してください",
+							),
+							429,
+						);
+					case "UNREADABLE":
+						return c.json(
+							errorBody(
+								API_ERROR_CODES.ACADEMIC_CALENDAR_UNREADABLE,
+								"学年暦を読み取れませんでした。別のファイルで試してください",
+							),
+							400,
+						);
+					case "READ_FAILED":
+						return c.json(
+							errorBody(
+								API_ERROR_CODES.ACADEMIC_CALENDAR_READ_FAILED,
+								"学年暦の読み取りに失敗しました。時間をおいてやり直してください",
+							),
+							502,
+						);
+				}
+			}
+
+			const built = buildClosureCandidates(read.reading, now);
+			if (!built.ok) {
+				return c.json(
+					errorBody(
+						API_ERROR_CODES.ACADEMIC_CALENDAR_FISCAL_YEAR_UNREADABLE,
+						"学年暦の年度を読み取れませんでした",
+					),
+					400,
+				);
+			}
+			// 候補が0件でも失敗にしない（読めた結果が0件のため）
+			return c.json({
+				fiscalYear: built.fiscalYear,
+				candidates: await listClosureCandidates(
+					createDb(c.env.DATABASE_URL),
+					built.candidates,
+					now,
+				),
+			});
+		},
+	)
+	// 学年暦から選んだ日のまとめての休止（services/seminar-day.ts の closeSeminarDays）。
+	// 「休止」以外（再開）は受け付けないため、PATCH /days ではなく操作の名前を URL に入れる
+	.post("/days/close", validateJson(closeSeminarDaysInputSchema), async (c) => {
+		const result = await closeSeminarDays(createDb(c.env.DATABASE_URL), {
+			days: c.req.valid("json").days,
+			now: currentTime(),
+		});
+
+		if (!result.ok) {
+			// 画面がどの日を外せばよいか分かるよう、今日より前の日を dates で返す
+			return c.json(
+				errorBody(
+					API_ERROR_CODES.SEMINAR_DAY_PAST,
+					"今日より前の開催日は変更できません",
+					{ dates: result.dates },
+				),
+				409,
+			);
+		}
+		return c.json({
+			closedDayCount: result.closedDayCount,
+			reasonChangedDayCount: result.reasonChangedDayCount,
+			deletedReservationCount: result.deletedReservationCount,
+		});
+	})
 	// 枠の種類・開始時刻・終了時刻の変更。presentation から presentation 以外にしたら予約を消す（services/slot.ts の updateSlot）
 	.patch(
 		"/slots/:id",

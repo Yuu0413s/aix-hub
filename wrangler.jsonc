@@ -13,6 +13,12 @@
 	// DNS レコードと証明書は、デプロイ時に Cloudflare が作る（yuu0413.com が同じアカウントにある必要がある）
 	"workers_dev": false,
 	"routes": [{ "pattern": "aix-hub.yuu0413.com", "custom_domain": true }],
+	// 秘密でない設定。GEMINI_API_KEY は秘密のため、ここではなく .dev.vars と wrangler secret に置く（README）
+	"vars": {
+		// 学年暦を読ませる Gemini のモデル。無料枠の回数はモデルごとに AI Studio の rate-limit の画面で確かめる
+		// 新しい gemini-3.8-flash にしないのは、学年暦の読み取りで混雑（503）と 100 秒を超える応答が多く、答えが返らないことが多かったため（Issue #52）
+		"GEMINI_MODEL": "gemini-3.6-flash"
+	},
 	"observability": {
 		"enabled": true
 	},

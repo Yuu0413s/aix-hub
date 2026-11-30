@@ -95,6 +95,7 @@ bun run dev
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google Cloud Console の OAuth クライアント。リダイレクト URI に `http://localhost:5173/api/auth/callback/google` を登録する |
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32` で生成した値 |
 | `BETTER_AUTH_URL` | `http://localhost:5173` |
+| `GEMINI_API_KEY` | 学年暦の読み取りに使う Gemini の API キー（Google AI Studio で作る）。空でも、学年暦の読み込み以外は動く |
 
 起動後、表示された URL（既定は http://localhost:5173 ）を開くとログイン画面に移動する。大学の Google アカウントでログインし、初回はプロフィール登録の画面で登録する。カレンダーが表示されれば成功。
 
@@ -159,7 +160,7 @@ DB を使うテストは、テスト用の Neon ブランチに繋ぐ。`.dev.va
 - 命名・API・DB・テストの決まりは [docs/conventions/](docs/conventions/) にある。迷ったらまずここを見る
 - 機能や画面の仕様と、そう決めた理由は [docs/design/reservation-system.md](docs/design/reservation-system.md) にある。仕様を変えたら、ここも更新する
 - DB のスキーマを変えたら `bun run db:generate` でマイグレーションを作り、生成された SQL も一緒にコミットする
-- Worker の環境変数を増やすときは、`src/worker/env.ts` の `Bindings` に型を足し、`.dev.vars.example` にもキーを足す。本番には、デプロイの前に `wrangler secret put` で登録する（「[本番に出す](#本番に出す)」）
+- Worker の環境変数を増やすときは、`src/worker/env.ts` の `Bindings` に型を足す。秘密の値は `.dev.vars.example` にもキーを足し、本番には、デプロイの前に `wrangler secret put` で登録する（「[本番に出す](#本番に出す)」）。秘密でない値（`GEMINI_MODEL` など）は `wrangler.jsonc` の `vars` に書き、`.dev.vars.example` にも secret にも入れない（同じ名前を secret にも登録すると、vars とぶつかるため）
 
 ### CI
 
@@ -186,7 +187,7 @@ WRANGLER_SEND_METRICS=false bun run deploy
 | マージした内容 | デプロイの前にやること |
 |---|---|
 | `drizzle/` にマイグレーションが増えた | 本番 DB にマイグレーションを適用する（下の「本番 DB にマイグレーションを適用する」）。先にデプロイすると、新しいコードがまだ無い列やテーブルを読みにいくため |
-| `src/worker/env.ts` の `Bindings` にキーが増えた | `wrangler secret put <キー>` で本番の値を登録する |
+| `src/worker/env.ts` の `Bindings` に秘密の値のキーが増えた | `wrangler secret put <キー>` で本番の値を登録する（`wrangler.jsonc` の `vars` にある秘密でない値は、デプロイで一緒に出るため登録しない） |
 
 デプロイ後、https://aix-hub.yuu0413.com/api/health/db が `{"status":"ok"}` を返し、ログインできることを確かめる。
 
@@ -231,6 +232,8 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
    | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 次の手順5で本番の URL を登録した OAuth クライアントの値（開発と別のクライアントにしたなら、`.dev.vars` の値ではない） |
    | `BETTER_AUTH_SECRET` | `openssl rand -base64 32 \| pbcopy` で新しく作った値。開発用の値は使い回さない |
    | `BETTER_AUTH_URL` | `https://aix-hub.yuu0413.com`（末尾に `/` を付けない） |
+
+   学年暦から休止日を登録する機能を使うなら、`WRANGLER_SEND_METRICS=false bunx wrangler secret put GEMINI_API_KEY` で Gemini の API キーも登録する（無ければその機能だけが「設定されていません」になる）。使う Gemini のモデルは秘密ではないため、secret ではなく `wrangler.jsonc` の `vars` の `GEMINI_MODEL` で決める
 
 5. **OAuth クライアントに本番の URL を登録する**: Google Cloud Console の「認証情報」で OAuth クライアントを開き、次の2つを追加して保存する。開発と同じクライアントを使うなら、localhost の分は消さない。OAuth 同意画面が「テスト中」だと、テストユーザーに登録した人しかログインできないことがある
    - 承認済みの JavaScript 生成元: `https://aix-hub.yuu0413.com`

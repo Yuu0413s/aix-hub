@@ -9,6 +9,7 @@ import {
 	slots,
 } from "../../../src/worker/db/schema";
 import {
+	closeSeminarDays,
 	generateSeminarDays,
 	upcomingFridays,
 	updateSeminarDayStatus,
@@ -563,5 +564,193 @@ describe("updateSeminarDayStatus（テスト用 DB）", () => {
 			expect(await findDay(PREVIOUS_DAY)).toBeUndefined();
 			expect(await findSlots(PREVIOUS_DAY)).toEqual([]);
 		});
+	});
+});
+
+// まとめての休止のテストで使う期間。ほかのテストが使っていない 2051 年 6 月にする（2050年度は routes/admin-days-import.test.ts が使う）。
+// 2051-06-02・09・16・23・30 は金曜
+const BULK_TEST_RANGE = ["2051-06-01", "2051-06-30"] as const;
+// BULK_TODAY（金曜）の 13:05。insertDay の 13:00 の枠は開始済み、13:10 の枠は開始前
+const BULK_TODAY = "2051-06-09";
+const BULK_NOW = new Date("2051-06-09T13:05:00+09:00");
+
+describe("closeSeminarDays（テスト用 DB）", () => {
+	const testUsers = useTestUsers();
+	const { insertDay, insertUser, insertReservation } = testData(testUsers);
+
+	beforeEach(async () => {
+		await deleteSeminarDaysBetween(testUsers.db(), BULK_TEST_RANGE);
+	});
+
+	async function findDay(date: string) {
+		const [day] = await testUsers
+			.db()
+			.select({
+				date: seminarDays.date,
+				status: seminarDays.status,
+				closedReason: seminarDays.closedReason,
+			})
+			.from(seminarDays)
+			.where(eq(seminarDays.date, date));
+		return day;
+	}
+
+	async function findReservationIds(slotIds: string[]) {
+		const rows = await testUsers
+			.db()
+			.select({ id: reservations.id })
+			.from(reservations)
+			.where(inArray(reservations.slotId, slotIds));
+		return rows.map((row) => row.id).sort();
+	}
+
+	function closeDays(
+		days: { date: string; closedReason: string | null }[],
+		now = BULK_NOW,
+	) {
+		return closeSeminarDays(testUsers.db(), { days, now });
+	}
+
+	test("行の無い日を休止すると、理由付きの closed の行を作り、枠は作らない", async () => {
+		await closeDays([{ date: "2051-06-16", closedReason: "黎明祭準備" }]);
+
+		expect(await findDay("2051-06-16")).toEqual({
+			date: "2051-06-16",
+			status: "closed",
+			closedReason: "黎明祭準備",
+		});
+		const daySlots = await testUsers
+			.db()
+			.select({ id: slots.id })
+			.from(slots)
+			.innerJoin(seminarDays, eq(slots.seminarDayId, seminarDays.id))
+			.where(eq(seminarDays.date, "2051-06-16"));
+		expect(daySlots).toEqual([]);
+	});
+
+	test("open の日を休止すると、開始前の枠の予約を消し、開始後の枠の予約とほかの日の予約は残す", async () => {
+		const todaySlotIds = await insertDay(BULK_TODAY, {
+			kinds: ["presentation", "presentation"],
+		});
+		const otherSlotIds = await insertDay("2051-06-16", {
+			kinds: ["presentation"],
+		});
+		const userId = await insertUser("Shibata", "B3");
+		const startedId = await insertReservation(idAt(todaySlotIds, 0), userId);
+		await insertReservation(idAt(todaySlotIds, 1), userId);
+		const otherDayId = await insertReservation(idAt(otherSlotIds, 0), userId);
+
+		await closeDays([{ date: BULK_TODAY, closedReason: null }]);
+
+		expect(await findDay(BULK_TODAY)).toMatchObject({
+			status: "closed",
+			closedReason: null,
+		});
+		expect(
+			await findReservationIds([...todaySlotIds, ...otherSlotIds]),
+		).toEqual([startedId, otherDayId].sort());
+	});
+
+	test("closed の日は理由だけを変える", async () => {
+		await insertDay("2051-06-16", {
+			kinds: ["presentation"],
+			status: "closed",
+			closedReason: "大学祭",
+		});
+
+		await closeDays([{ date: "2051-06-16", closedReason: "黎明祭準備" }]);
+
+		expect(await findDay("2051-06-16")).toEqual({
+			date: "2051-06-16",
+			status: "closed",
+			closedReason: "黎明祭準備",
+		});
+	});
+
+	test("休止にした日数（行の無い日・open の日）・理由を変えた日数・消した予約の件数を返す", async () => {
+		const openSlotIds = await insertDay("2051-06-16", {
+			kinds: ["presentation", "presentation"],
+		});
+		await insertDay("2051-06-23", {
+			status: "closed",
+			closedReason: "大学祭",
+		});
+		const userId = await insertUser("Shibata", "B3");
+		await insertReservation(idAt(openSlotIds, 0), userId);
+		await insertReservation(idAt(openSlotIds, 1), userId);
+
+		const result = await closeDays([
+			{ date: "2051-06-16", closedReason: "補講日" },
+			{ date: "2051-06-23", closedReason: "黎明祭準備" },
+			{ date: "2051-06-30", closedReason: null },
+		]);
+
+		expect(result).toEqual({
+			ok: true,
+			closedDayCount: 2,
+			reasonChangedDayCount: 1,
+			deletedReservationCount: 2,
+		});
+	});
+
+	test.each([
+		["文字の理由どうし", "黎明祭準備"],
+		["null どうし", null],
+	])(
+		"closed で理由が送った理由と同じ日（%s）は、休止にした日数にも理由を変えた日数にも数えない",
+		async (_, closedReason) => {
+			await insertDay("2051-06-16", { status: "closed", closedReason });
+
+			const result = await closeDays([{ date: "2051-06-16", closedReason }]);
+
+			expect(result).toEqual({
+				ok: true,
+				closedDayCount: 0,
+				reasonChangedDayCount: 0,
+				deletedReservationCount: 0,
+			});
+		},
+	);
+
+	test("closed で理由が null の日に文字の理由を送ると、理由を変えた日に数える", async () => {
+		await insertDay("2051-06-16", { status: "closed", closedReason: null });
+
+		const result = await closeDays([
+			{ date: "2051-06-16", closedReason: "黎明祭準備" },
+		]);
+
+		expect(result).toMatchObject({ ok: true, reasonChangedDayCount: 1 });
+		expect(await findDay("2051-06-16")).toMatchObject({
+			closedReason: "黎明祭準備",
+		});
+	});
+
+	test("今日より前の日が1日でも含まれると、どの日も変えず、今日より前の日を日付の順にすべて返す", async () => {
+		const openSlotIds = await insertDay("2051-06-23", {
+			kinds: ["presentation"],
+		});
+		const userId = await insertUser("Shibata", "B3");
+		const reservationId = await insertReservation(idAt(openSlotIds, 0), userId);
+		// 日本時間の 2051-06-17（土曜）。06-16 までが今日より前
+		const now = new Date("2051-06-17T09:00:00+09:00");
+
+		const result = await closeDays(
+			[
+				{ date: "2051-06-23", closedReason: "補講日" },
+				{ date: "2051-06-30", closedReason: null },
+				{ date: "2051-06-16", closedReason: null },
+				{ date: "2051-06-02", closedReason: null },
+			],
+			now,
+		);
+
+		expect(result).toEqual({
+			ok: false,
+			reason: "SEMINAR_DAY_PAST",
+			dates: ["2051-06-02", "2051-06-16"],
+		});
+		expect(await findDay("2051-06-23")).toMatchObject({ status: "open" });
+		expect(await findDay("2051-06-30")).toBeUndefined();
+		expect(await findReservationIds(openSlotIds)).toEqual([reservationId]);
 	});
 });

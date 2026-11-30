@@ -28,3 +28,8 @@ export function validateQuery<Schema extends ZodType>(schema: Schema) {
 export function validateParam<Schema extends ZodType>(schema: Schema) {
 	return zValidator("param", schema, onValidationError);
 }
+
+// フォームの本文（multipart/form-data。ファイルは File で渡る）を zod で検証する
+export function validateForm<Schema extends ZodType>(schema: Schema) {
+	return zValidator("form", schema, onValidationError);
+}
