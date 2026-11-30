@@ -110,7 +110,7 @@ export function AdminDaysPage() {
 		onError: (_, change) => refetchDays(change.date),
 	});
 
-	// 月の開催日（カレンダー・連絡の開催日の候補と共有）と、その日の枠の表（day.tsx）を取り直す。
+	// 月の開催日（カレンダー・連絡の日付のカレンダーの休講の印と共有）と、その日の枠の表（day.tsx）を取り直す。
 	// 休止で予約が消えるため、マイページの予約一覧（me.tsx）も次に開いたときに取り直させる
 	function refetchDays(date: string) {
 		return Promise.all([

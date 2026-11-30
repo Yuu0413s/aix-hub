@@ -1,18 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import {
 	ANNOUNCEMENT_BODY_MAX_LENGTH,
 	announcementBodyLength,
+	announcementFormDate,
 	announcementInputProblem,
 } from "../../shared/announcement";
 import { API_ERROR_CODES } from "../../shared/api-errors";
-import { addMonths, isMonth, tokyoDate } from "../../shared/date";
+import { tokyoDate } from "../../shared/date";
 import { announcementErrorMessage } from "../lib/announcement-error";
 import { ApiError, api, readErrorCode } from "../lib/api";
-import { formatDate } from "../lib/format-date";
-import { monthDaysQueryOptions } from "../lib/month-days-query";
+import { AnnouncementDatePicker } from "./announcement-date-picker";
 import { Button } from "./button";
-import { INPUT_CLASS, TEXT_LINK_CLASS } from "./class-names";
+import { INPUT_CLASS } from "./class-names";
 
 // 編集する連絡の、入力欄に入れる値
 export type EditingAnnouncement = {
@@ -22,9 +22,6 @@ export type EditingAnnouncement = {
 	displayFrom: string | null;
 	displayUntil: string | null;
 };
-
-// isClosed は、休講か分からない日（候補の範囲外の日）では null にし、印を付けない
-type SeminarDayOption = { date: string; isClosed: boolean | null };
 
 // 全体連絡を書く・編集する入力欄（トップの連絡欄の中で開く）
 export function AnnouncementForm({
@@ -39,26 +36,15 @@ export function AnnouncementForm({
 	onCancel: () => void;
 }) {
 	const today = tokyoDate(new Date());
-	const seminarDays = useSeminarDayOptions(today, announcement?.date ?? null);
 
-	// 開催日は、選んだ日が候補にあればその日。無ければ候補の先頭（ふだんは一番近い日。編集中は元の開催日のことがある）を選んだことにする。
-	// - 入力中に日をまたいだときは、選んだ日が候補から外れる。
-	//   そのとき選択欄は先頭の日を表示するため、選んだ日のまま送ると、見えている日と保存される日が食い違う
-	// - 新しく書くときは、候補がそろうまで空にする。片方の月だけ取れた・前回の結果が残っているときに、その先頭を使うと、
-	//   選択欄が出ていない（利用者が見ていない）日に連絡が付くため、読み込み中・失敗中は空にして「開催日を選んでください」で止める
-	// （編集中の連絡の開催日は、読み込み中でも必ず候補にある。useSeminarDayOptions）
-	const [selectedDate, setSelectedDate] = useState<string | null>(
-		announcement?.date ?? null,
-	);
-	const isSelectedDateAvailable = seminarDays.options.some(
-		(option) => option.date === selectedDate,
-	);
-	const date =
-		selectedDate !== null && isSelectedDateAvailable
-			? selectedDate
-			: seminarDays.isPending || seminarDays.isError
-				? ""
-				: (seminarDays.options[0]?.date ?? "");
+	// 連絡の日付。新しく書くときは空から始め、利用者がカレンダーで選ぶ（見ていない日に連絡が付かないよう、勝手に選ばない）。
+	// 編集中の元の日付と、入力中に日をまたいで過ぎた日の扱いは announcementFormDate（shared/announcement.ts）
+	const [selectedDate, setSelectedDate] = useState(announcement?.date ?? "");
+	const date = announcementFormDate({
+		selectedDate,
+		originalDate: announcement?.date ?? null,
+		today,
+	});
 	const [body, setBody] = useState(announcement?.body ?? "");
 	// 日付の入力欄は空のとき "" を返すため、"" を「指定なし」として持ち、送るときに null にする
 	const [displayFrom, setDisplayFrom] = useState(
@@ -124,7 +110,7 @@ export function AnnouncementForm({
 
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		// 時間がたつだけでは描き直されないため、problem と開催日の候補は、最後に描いた時点の今日で決まっている。
+		// 時間がたつだけでは描き直されないため、problem と選べる日付は、最後に描いた時点の今日で決まっている。
 		// 日付が変わったまま送ると、表示される日が無い連絡を作れてしまう（API は空を補ったあとの期間を確かめない）ため、
 		// 押した時点で日付が変わっていたら送らず、描き直して今日の日付で確かめ直してもらう
 		const currentToday = tokyoDate(new Date());
@@ -148,45 +134,15 @@ export function AnnouncementForm({
 		>
 			<div>
 				<label htmlFor={`${idPrefix}-date`} className="block text-sm font-bold">
-					開催日
+					日付（金曜）
 				</label>
-				{seminarDays.isPending && (
-					<p className="mt-1 text-sm text-fg-muted">読み込み中…</p>
-				)}
-				{seminarDays.isError && (
-					<div role="alert" className="mt-1 text-sm text-danger">
-						開催日を読み込めませんでした
-						<button
-							type="button"
-							onClick={seminarDays.refetch}
-							className={`ml-2 ${TEXT_LINK_CLASS}`}
-						>
-							再読み込み
-						</button>
-					</div>
-				)}
-				{!seminarDays.isPending &&
-					!seminarDays.isError &&
-					(seminarDays.options.length === 0 ? (
-						<p className="mt-1 text-sm text-fg-muted">
-							選べる開催日がありません
-						</p>
-					) : (
-						<select
-							id={`${idPrefix}-date`}
-							value={date}
-							onChange={(event) => setSelectedDate(event.target.value)}
-							disabled={isSaving}
-							className={`mt-1 w-full px-3 py-2 ${INPUT_CLASS}`}
-						>
-							{seminarDays.options.map((option) => (
-								<option key={option.date} value={option.date}>
-									{formatDate(option.date)}
-									{option.isClosed === true ? "（休講）" : ""}
-								</option>
-							))}
-						</select>
-					))}
+				<AnnouncementDatePicker
+					id={`${idPrefix}-date`}
+					value={date}
+					today={today}
+					onChange={setSelectedDate}
+					disabled={isSaving}
+				/>
 			</div>
 
 			<div>
@@ -234,13 +190,13 @@ export function AnnouncementForm({
 					/>
 				</div>
 				<p className="mt-1 text-xs text-fg-muted">
-					開始日が空なら開催日の7日前（それより後に書いたなら書いた日）から、終了日が空なら開催日まで表示します
+					開始日が空なら連絡の日付の7日前（それより後に書いたなら書いた日）から、終了日が空なら連絡の日付まで表示します
 				</p>
 			</fieldset>
 
 			{changedToday !== null && (
 				<p role="status" className="text-sm text-fg-muted">
-					日付が変わったため、開催日の候補と表示期間を確かめ直しました。内容を確かめて、もう一度押してください
+					日付が変わったため、選べる日付と表示期間を確かめ直しました。内容を確かめて、もう一度押してください
 				</p>
 			)}
 			{visibleProblem && (
@@ -273,48 +229,4 @@ export function AnnouncementForm({
 			</div>
 		</form>
 	);
-}
-
-// 連絡を書ける開催日の候補。今日以降の開催日（休講日も含む）を、今月と来月の分から作る。
-// 開催日は Cron が4週分ずつ作るため、2か月分で足りる（設計メモ「全体連絡」）。
-// 編集中の連絡の開催日は、過去や範囲外でも候補に残す（選び直さずに保存できるように）
-function useSeminarDayOptions(today: string, editingDate: string | null) {
-	const month = today.slice(0, 7);
-	const nextMonth = addMonths(month, 1);
-	// 2099年12月の翌月（2100年1月）は API が受け付けない（shared/date.ts の MONTH_PATTERN）ため取らない。
-	// 取らない月は、読み込み中・失敗の判定にも入れない（入れると、いつまでも読み込み中になる）
-	const isNextMonthAvailable = isMonth(nextMonth);
-	const currentMonthQuery = useQuery(monthDaysQueryOptions(month));
-	const nextMonthQuery = useQuery({
-		...monthDaysQueryOptions(nextMonth),
-		enabled: isNextMonthAvailable,
-	});
-	const queries = isNextMonthAvailable
-		? [currentMonthQuery, nextMonthQuery]
-		: [currentMonthQuery];
-	const isPending = queries.some((query) => query.isPending);
-	// 再取得に失敗しても TanStack Query は前回の data を残すため、エラー中は候補を出さない（day.tsx と同じ理由）
-	const isError = queries.some((query) => query.isError);
-
-	const options: SeminarDayOption[] = queries
-		.flatMap((query) => query.data?.days ?? [])
-		.filter((day) => day.date >= today)
-		.map((day) => ({ date: day.date, isClosed: day.status === "closed" }));
-	if (
-		editingDate !== null &&
-		!options.some((option) => option.date === editingDate)
-	) {
-		options.unshift({ date: editingDate, isClosed: null });
-	}
-
-	return {
-		options,
-		isPending,
-		isError,
-		refetch: () => {
-			for (const query of queries) {
-				query.refetch();
-			}
-		},
-	};
 }
