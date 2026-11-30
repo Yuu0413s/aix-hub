@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useState } from "react";
+import { earliestDefaultDisplayStart } from "../../shared/announcement";
 import { announcementErrorMessage } from "../lib/announcement-error";
 import {
 	ApiError,
@@ -166,6 +167,7 @@ export function AnnouncementSection() {
 
 			<AnnouncementQueryList
 				query={currentQuery}
+				isUpcoming={false}
 				emptyMessage="連絡はありません"
 				{...itemProps}
 			/>
@@ -175,6 +177,7 @@ export function AnnouncementSection() {
 					<h3 className="mt-4 text-sm font-bold">表示前の連絡</h3>
 					<AnnouncementQueryList
 						query={upcomingQuery}
+						isUpcoming={true}
 						emptyMessage="表示前の連絡はありません"
 						{...itemProps}
 					/>
@@ -214,12 +217,15 @@ type ItemHandlers = {
 
 function AnnouncementQueryList({
 	query,
+	isUpcoming,
 	emptyMessage,
 	editingId,
 	isFormOpen,
 	...handlers
 }: {
 	query: UseQueryResult<{ announcements: Announcement[] }, unknown>;
+	// 表示前の連絡の一覧か（表示期間の出し方が変わる。formatDisplayPeriod）
+	isUpcoming: boolean;
 	emptyMessage: string;
 	// 入力欄で編集中の連絡
 	editingId: string | null;
@@ -252,6 +258,7 @@ function AnnouncementQueryList({
 				<li key={announcement.id}>
 					<AnnouncementItem
 						announcement={announcement}
+						isUpcoming={isUpcoming}
 						isEditing={editingId === announcement.id}
 						isActionDisabled={isFormOpen}
 						{...handlers}
@@ -262,24 +269,33 @@ function AnnouncementQueryList({
 	);
 }
 
-function formatDisplayPeriod(announcement: Announcement) {
-	const from = announcement.displayFrom
-		? formatDate(announcement.displayFrom)
-		: "書いた日";
+// 開始日が空なら、API は「作成日」と「連絡の日付の7日前」の遅いほうから表示する（services/announcement.ts）。
+// 一覧の API は作成日を返さないため、表示を始める日が決まる場合だけ日付で出す
+// - 表示前の連絡: 作成日は今日以前で、表示を始める日は今日より後のため、表示を始めるのは7日前と決まる
+// - 表示中の連絡: 作成日と7日前のどちらかは決まらないが、どちらも今日以前で、すでに表示が始まっているため、終わりの日だけを出す
+function formatDisplayPeriod(announcement: Announcement, isUpcoming: boolean) {
 	const until = announcement.displayUntil
 		? formatDate(announcement.displayUntil)
 		: "開催日";
-	return `${from}〜${until}`;
+	if (announcement.displayFrom) {
+		return `${formatDate(announcement.displayFrom)}〜${until}`;
+	}
+	if (isUpcoming) {
+		return `${formatDate(earliestDefaultDisplayStart(announcement.date))}〜${until}`;
+	}
+	return `${until}まで`;
 }
 
 function AnnouncementItem({
 	announcement,
+	isUpcoming,
 	isEditing,
 	isActionDisabled,
 	onEdit,
 	onDelete,
 }: {
 	announcement: Announcement;
+	isUpcoming: boolean;
 	isEditing: boolean;
 	// 入力欄（新規・編集）が開いている間は、ほかの連絡の「編集」「削除」を押させない。
 	// 押せると、書きかけの本文が確認なしに入れ替わって消えるほか、保存中に押すと、前の入力欄の保存が終わった時点で
@@ -298,7 +314,7 @@ function AnnouncementItem({
 			{announcement.isEditable && (
 				<div className="mt-2 flex items-center justify-between gap-2">
 					<p className="text-xs text-fg-muted">
-						表示：{formatDisplayPeriod(announcement)}
+						表示：{formatDisplayPeriod(announcement, isUpcoming)}
 					</p>
 					{/* 入力欄は一覧の上に開くため、どの連絡を編集中かをここで示す
 					    （入力欄が開いている間、編集・削除を押せなくしているのは isActionDisabled） */}

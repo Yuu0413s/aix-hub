@@ -2,11 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import {
 	ANNOUNCEMENT_BODY_MAX_LENGTH,
-	earliestDefaultDisplayStart,
+	announcementBodyLength,
+	announcementInputProblem,
 } from "../../shared/announcement";
 import { API_ERROR_CODES } from "../../shared/api-errors";
 import { addMonths, isMonth, tokyoDate } from "../../shared/date";
-import { countCharacters } from "../../shared/profile";
 import { announcementErrorMessage } from "../lib/announcement-error";
 import { ApiError, api, readErrorCode } from "../lib/api";
 import { formatDate } from "../lib/format-date";
@@ -25,56 +25,6 @@ export type EditingAnnouncement = {
 
 // isClosed は、休講か分からない日（候補の範囲外の日）では null にし、印を付けない
 type SeminarDayOption = { date: string; isClosed: boolean | null };
-
-// サーバーと同じく、前後の空白を除いてから数える
-function bodyLength(value: string) {
-	return countCharacters(value.trim());
-}
-
-// 送る前に止める理由。無ければ null。サーバーでも確かめるが、送る前に分かるものはここで知らせる
-function inputProblem({
-	date,
-	body,
-	displayFrom,
-	displayUntil,
-	today,
-}: {
-	date: string;
-	body: string;
-	displayFrom: string;
-	displayUntil: string;
-	today: string;
-}) {
-	if (date === "") {
-		return "開催日を選んでください";
-	}
-	if (body.trim() === "") {
-		return "本文を入力してください";
-	}
-	if (bodyLength(body) > ANNOUNCEMENT_BODY_MAX_LENGTH) {
-		return `本文は${ANNOUNCEMENT_BODY_MAX_LENGTH}文字以内で入力してください`;
-	}
-	// API は両方入っているときしか前後を確かめないため、空を補ったあとの期間でも確かめる。
-	// これから表示される日が無い連絡は、表示中にも表示前にも出ず、書いた人も見つけられなくなるため、送らせない。
-	// 文言は、直す場所が利用者に分かるよう、止めた理由ごとに分ける
-	const end = displayUntil === "" ? date : displayUntil;
-	// 開始日が終了日より後（終了日が空なら、開催日より後）。終了日を今日以降にしても直らないため、開始日の直し方を伝える
-	if (displayFrom !== "" && displayFrom > end) {
-		return "表示開始日は、表示終了日（空なら開催日）と同じ日かそれより前にしてください";
-	}
-	// 開始日が空なら、API は「作成日」と「連絡の日付の7日前」の遅いほうから表示する（services/announcement.ts）。
-	// 終了日が7日前より前だと、作成日がいつでも表示される日が無い
-	if (displayFrom === "" && end < earliestDefaultDisplayStart(date)) {
-		return "表示終了日を連絡の日付の7日前以降にするか、表示開始日を入れてください";
-	}
-	// ここまで来れば、表示を始める日は end 以前（開始日は end 以前。空なら作成日か7日前で、7日前は end 以前）。
-	// 作成日は、新しく書くなら今日、編集なら今日以前のため、
-	// これから表示される日があるかは、表示される最後の日（end）が今日より前かだけで決まる
-	if (end < today) {
-		return "この期間では、これから表示される日がありません。表示終了日（空なら開催日）を今日以降にしてください";
-	}
-	return null;
-}
 
 // 全体連絡を書く・編集する入力欄（トップの連絡欄の中で開く）
 export function AnnouncementForm({
@@ -155,7 +105,7 @@ export function AnnouncementForm({
 		},
 	});
 
-	const problem = inputProblem({
+	const problem = announcementInputProblem({
 		date,
 		body,
 		displayFrom,
@@ -164,7 +114,8 @@ export function AnnouncementForm({
 	});
 	const isSaving = saveMutation.isPending;
 	// 文字数を超えたら、送る前に止める理由と同じく赤で知らせる
-	const isBodyTooLong = bodyLength(body) > ANNOUNCEMENT_BODY_MAX_LENGTH;
+	const isBodyTooLong =
+		announcementBodyLength(body) > ANNOUNCEMENT_BODY_MAX_LENGTH;
 	// 書き始める前（本文が空）から「本文を入力してください」と赤で出さないよう、本文が空の間は理由を出さない
 	const visibleProblem = body.trim() === "" ? null : problem;
 
@@ -257,7 +208,7 @@ export function AnnouncementForm({
 					id={`${idPrefix}-body-length`}
 					className={`text-right text-xs ${isBodyTooLong ? "text-danger" : "text-fg-muted"}`}
 				>
-					{bodyLength(body)} / {ANNOUNCEMENT_BODY_MAX_LENGTH}
+					{announcementBodyLength(body)} / {ANNOUNCEMENT_BODY_MAX_LENGTH}
 				</p>
 			</div>
 
