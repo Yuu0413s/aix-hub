@@ -167,6 +167,12 @@ export function AdminDaysPage() {
 					›
 				</Button>
 			</div>
+			{/* 長期休暇などをまとめて休止にする画面（Issue #52）。1日ずつの休止はこの一覧で行う */}
+			<div className="mt-2 flex justify-end">
+				<ButtonLink to="/admin/days/import" variant="secondary" size="sm">
+					学年暦から休止日を登録
+				</ButtonLink>
+			</div>
 			<p className="mt-2 text-xs text-fg-muted">
 				「未作成」は、まだ枠を作っていない日です（4週間先までは自動で作ります）。休講にすると、枠を作らずに休講日にします。今日より前の日は変更できません
 			</p>
