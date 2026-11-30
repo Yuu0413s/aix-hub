@@ -14,6 +14,7 @@ import {
 } from "./lib/auth-client";
 import { AdminDaySlotsPage } from "./routes/admin/day-slots";
 import { AdminDaysPage } from "./routes/admin/days";
+import { AdminDaysImportPage } from "./routes/admin/days-import";
 import { AdminGradePromotionPage } from "./routes/admin/grade-promotion";
 import { AdminLayout } from "./routes/admin/layout";
 import { AdminUsersPage } from "./routes/admin/users";
@@ -63,6 +64,8 @@ const router = createBrowserRouter([
 							// 管理画面の入口は、最初のタブ（開催日の管理）へ移す
 							{ index: true, loader: () => redirect("/admin/days") },
 							{ path: "days", element: <AdminDaysPage /> },
+							// 学年暦から休止日をまとめて登録する画面。文字が決まっているパスとして days/:date より優先して当てはまる（React Router の順位付け）
+							{ path: "days/import", element: <AdminDaysImportPage /> },
 							// タブは「開催日の管理」のまま（NavLink は子の URL でも選択中になる）
 							{ path: "days/:date", element: <AdminDaySlotsPage /> },
 							{ path: "users", element: <AdminUsersPage /> },
