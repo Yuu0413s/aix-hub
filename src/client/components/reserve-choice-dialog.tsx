@@ -42,7 +42,7 @@ export function ReserveChoiceDialog({
 			ref={dialogRef}
 			// close イベントは、閉じたあとに遅れて届く。選ぶダイアログから次のダイアログに移ったときに、移った先の状態（親の pendingAction）を
 			// 消さないよう、まだ開いているはずのとき（Esc などで利用者が閉じたとき）だけ親に知らせる。
-			// ConfirmDialog は、閉じたあとに別のダイアログへ移ることが無いため、この確認をしていない
+			// ConfirmDialog と GuestReservationDialog は、閉じたあとに別のダイアログへ移ることが無いため、この確認をしていない
 			onClose={() => {
 				if (isOpen) {
 					onClose();

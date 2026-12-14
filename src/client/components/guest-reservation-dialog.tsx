@@ -51,21 +51,16 @@ export function GuestReservationDialog({
 
 	const length = guestNameLength(guestName);
 	const isTooLong = length > GUEST_NAME_MAX_LENGTH;
-	// 送れる状態か（失敗していない、または送り直せる失敗）。「入れる」を出すかと、閉じるボタンの文言を決める（ConfirmDialog の isConfirmable と同じ）
-	const isSendable = errorMessage === null || isResendable;
+	// 「入れる」を出すか（失敗していない、または送り直せる失敗）。閉じるボタンの文言もこれで決める（ConfirmDialog の isConfirmable と同じ）
+	const isSubmitButtonShown = errorMessage === null || isResendable;
 	// 「入れる」を押せるか。名前が空や上限超えなら押せない
-	const isSubmittable = isSendable && length > 0 && !isTooLong;
+	const isSubmittable = isSubmitButtonShown && length > 0 && !isTooLong;
 
 	return (
 		<dialog
 			ref={dialogRef}
-			// close イベントは、閉じたあとに遅れて届く。親が閉じたあと（送信の成功など）に届いた close で、その間に開いた別のダイアログの状態
-			// （親の pendingAction）を消さないよう、まだ開いているはずのとき（Esc などで利用者が閉じたとき）だけ親に知らせる（ReserveChoiceDialog と同じ）
-			onClose={() => {
-				if (isOpen) {
-					onClose();
-				}
-			}}
+			// Esc で閉じたときも、親の状態（どの枠のダイアログか）を消す（ConfirmDialog と同じ）
+			onClose={onClose}
 			// 送信中に閉じさせない理由は ConfirmDialog と同じ（結果が出る前に消えると、入ったのか分からなくなる）
 			onKeyDown={(event) => {
 				if (isPending && event.key === "Escape") {
@@ -124,9 +119,9 @@ export function GuestReservationDialog({
 							onClick={onClose}
 							disabled={isPending}
 						>
-							{isSendable ? "いいえ" : "閉じる"}
+							{isSubmitButtonShown ? "いいえ" : "閉じる"}
 						</Button>
-						{isSendable && (
+						{isSubmitButtonShown && (
 							<Button
 								type="submit"
 								variant="primary"

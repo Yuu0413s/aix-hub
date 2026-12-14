@@ -7,7 +7,7 @@ import { reservations, seminarDays, slots, users } from "../db/schema";
 import type { Actor } from "./actor";
 
 // 枠・予約の状態で決まる「予約を受け付けるか」「取り消せるか」の条件は、ここの SQL にだけ書き、
-// 書き込み（INSERT / DELETE）と表示（日別の表 routes/days.ts の isReservable / isCancelable、マイページ routes/me.ts の isCancelable）の両方で使う。
+// 書き込み（INSERT / DELETE）と表示（日別の表 routes/days.ts の isReservable / isGuestReservable / isCancelable、マイページ routes/me.ts の isCancelable）の両方で使う。
 // 別々に書くと、片方だけ直したときに「押せるのに 409 になる」などのずれが起きるため。
 // 「開始したか」（isSlotStarted、マイページ routes/me.ts の isStarted）は表示でしか使わないが、
 // 予約・取消の「開始前」と境界がずれないよう、同じ isNotStarted から作るためここに置く。
@@ -79,7 +79,7 @@ export type SlotRejectionReason =
 	| "SLOT_NOT_RESERVABLE";
 
 // 予約が入らなかったときに、枠があるか・受け付けているかを調べる SELECT。INSERT と batch で一緒に送る（通信を1往復で済ませるため）
-function selectSlotAcceptance(db: Db, slotId: string, now: Date) {
+function findSlotAcceptance(db: Db, slotId: string, now: Date) {
 	return db
 		.select({
 			isAccepting: sql<boolean>`${isSlotAcceptingReservation(now)}`,
@@ -89,7 +89,7 @@ function selectSlotAcceptance(db: Db, slotId: string, now: Date) {
 		.where(eq(slots.id, slotId));
 }
 
-// selectSlotAcceptance の結果から、入らなかった理由を決める。
+// findSlotAcceptance の結果から、入らなかった理由を決める。
 // 受け付けている枠に入らなかったのは、INSERT の時点で予約があった（UNIQUE とぶつかった）とき。
 // 「予約が無いなら予約できない枠」と予約の有無から決めると、batch は READ COMMITTED で動くため、
 // INSERT と SELECT の間にその予約が取り消されたときに、空いている枠を「予約できない」と返してしまう
@@ -164,7 +164,7 @@ export async function createReservation(
 				slotId: reservations.slotId,
 				status: reservations.status,
 			}),
-		selectSlotAcceptance(db, slotId, now),
+		findSlotAcceptance(db, slotId, now),
 		db.select({ id: users.id }).from(users).where(isReservingUser),
 	]);
 
@@ -228,7 +228,7 @@ export async function createGuestReservation(
 				slotId: reservations.slotId,
 				status: reservations.status,
 			}),
-		selectSlotAcceptance(db, slotId, now),
+		findSlotAcceptance(db, slotId, now),
 	]);
 
 	const reservation = inserted[0];
