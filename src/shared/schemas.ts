@@ -17,7 +17,11 @@ import { CONFERENCE_LIST_STATUSES } from "./conference-list-status";
 import { isDate, isFriday, MONTH_PATTERN, TIME_PATTERN } from "./date";
 import { GRADE_PROMOTION_PATHS, GRADES } from "./grade";
 import { PARTICIPATION_STATUSES } from "./participation-status";
-import { countCharacters, DISPLAY_NAME_MAX_LENGTH } from "./profile";
+import {
+	countCharacters,
+	DISPLAY_NAME_MAX_LENGTH,
+	GUEST_NAME_MAX_LENGTH,
+} from "./profile";
 import { SLOT_KINDS } from "./schedule-template";
 import { CLOSED_REASON_MAX_LENGTH } from "./seminar-day";
 import { PRINTABLE_MULTI_LINE, PRINTABLE_SINGLE_LINE } from "./text";
@@ -55,6 +59,17 @@ const id = z.string().regex(/^[A-Za-z0-9]{32}$/);
 export const slotParamSchema = z.object({ slotId: id });
 
 export const reservationParamSchema = z.object({ id });
+
+// ゲストの代理予約。ゲストの名前は表示名と同じく予約者名として全員に表示されるため、同じ手順で確かめる（上の displayName の説明）。
+// 余分なキー（userId など）は、黙って無視せず検証エラーにする（ほかの人として入れられると誤解させないため）
+export const guestReservationInputSchema = z.strictObject({
+	guestName: z
+		.string()
+		.regex(PRINTABLE_SINGLE_LINE)
+		.trim()
+		.min(1)
+		.refine((value) => countCharacters(value) <= GUEST_NAME_MAX_LENGTH),
+});
 
 // 学年は自分では変えられない。grade などが含まれていたら、黙って無視せず検証エラーにする（変わったと誤解させないため）
 export const updateProfileSchema = z.strictObject({

@@ -10,6 +10,12 @@ export const RESERVER_ROLES = [
 	"admin",
 ] as const satisfies readonly UserRole[];
 
+// ゲストの代理予約ができる役割（Issue #58）。teacher は自分では予約しないが、ログインできない人の枠を代わりに押さえられる
+export const GUEST_RESERVER_ROLES = [
+	"teacher",
+	"admin",
+] as const satisfies readonly UserRole[];
+
 export const USER_ROLE_LABELS = {
 	student: "学生",
 	teacher: "先生",

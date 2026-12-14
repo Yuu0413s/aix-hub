@@ -1,6 +1,10 @@
 import { createMiddleware } from "hono/factory";
 import { API_ERROR_CODES, errorBody } from "../../shared/api-errors";
-import { RESERVER_ROLES, type UserRole } from "../../shared/user-role";
+import {
+	GUEST_RESERVER_ROLES,
+	RESERVER_ROLES,
+	type UserRole,
+} from "../../shared/user-role";
 import { createAuth } from "../auth";
 import type { Bindings } from "../env";
 
@@ -61,6 +65,15 @@ export function isProfileRegistered(user: { displayName?: string | null }) {
 export function isReserver(user: AuthUser) {
 	return (
 		(RESERVER_ROLES as readonly UserRole[]).includes(user.role) &&
+		isProfileRegistered(user)
+	);
+}
+
+// ゲストを入れられる人か（isReserver のゲスト版）。ゲストの予約の API では requireProfile と requireRole(...GUEST_RESERVER_ROLES) で
+// 同じことを確かめ、日別の表ではこれで isGuestReservable を決める
+export function isGuestReserver(user: AuthUser) {
+	return (
+		(GUEST_RESERVER_ROLES as readonly UserRole[]).includes(user.role) &&
 		isProfileRegistered(user)
 	);
 }

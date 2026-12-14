@@ -44,6 +44,23 @@ function postReservation(slotId: string, cookie?: string) {
 	return request("POST", `/api/slots/${slotId}/reservations`, cookie);
 }
 
+// ゲストの代理予約。本文は JSON で送る（文字列でないものは JSON.stringify する）
+function postGuestReservation(slotId: string, body: unknown, cookie?: string) {
+	return app.request(
+		`/api/slots/${slotId}/guest-reservations`,
+		{
+			method: "POST",
+			headers: {
+				origin: SAME_ORIGIN,
+				"content-type": "application/json",
+				...(cookie ? { cookie } : {}),
+			},
+			body: JSON.stringify(body),
+		},
+		testEnv(),
+	);
+}
+
 function deleteReservation(reservationId: string, cookie?: string) {
 	return request("DELETE", `/api/reservations/${reservationId}`, cookie);
 }
@@ -54,8 +71,10 @@ describe("予約・取消の API（テスト用 DB）", () => {
 		insertDay,
 		insertUser,
 		insertReservation,
+		insertGuestReservation,
 		insertReservationOnNewSlot,
 		findReservationsBySlot,
+		findGuestReservationsBySlot,
 		isReservationExisting,
 		signInWithProfile,
 	} = testData(testUsers);
@@ -292,6 +311,196 @@ describe("予約・取消の API（テスト用 DB）", () => {
 		});
 	});
 
+	describe("POST /api/slots/:slotId/guest-reservations", () => {
+		test.each(["teacher", "admin"] as const)(
+			"%s が名前を送ると、200 と予約を返し、枠に自分が入れたゲストの予約ができる",
+			async (role) => {
+				const slotId = await insertFreeSlot();
+				const { cookie, userId } = await signInWithProfile(role);
+
+				const res = await postGuestReservation(
+					slotId,
+					{ guestName: "山田" },
+					cookie,
+				);
+
+				expect(res.status).toBe(200);
+				expect(await res.json()).toEqual({
+					reservation: {
+						id: expect.any(String),
+						slotId,
+						status: "reserved",
+					},
+				});
+				expect(await findGuestReservationsBySlot(slotId)).toEqual([
+					{ guestName: "山田", createdById: userId, status: "reserved" },
+				]);
+			},
+		);
+
+		test("student なら 403 と FORBIDDEN を返し、予約は作られない", async () => {
+			const slotId = await insertFreeSlot();
+			const { cookie } = await signInWithProfile("student");
+
+			const res = await postGuestReservation(
+				slotId,
+				{ guestName: "山田" },
+				cookie,
+			);
+
+			expect(res.status).toBe(403);
+			expect(await res.json()).toMatchObject({
+				error: { code: "FORBIDDEN" },
+			});
+			expect(await findReservationsBySlot(slotId)).toEqual([]);
+		});
+
+		test("未ログインなら 401 を返す", async () => {
+			const slotId = await insertFreeSlot();
+
+			const res = await postGuestReservation(slotId, { guestName: "山田" });
+
+			expect(res.status).toBe(401);
+			expect(await res.json()).toMatchObject({
+				error: { code: "UNAUTHORIZED" },
+			});
+		});
+
+		test("プロフィール未登録なら 403 と PROFILE_REQUIRED を返し、予約は作られない", async () => {
+			const slotId = await insertFreeSlot();
+			const cookie = await signInAsNewUser(testUsers.uniqueEmail());
+
+			const res = await postGuestReservation(
+				slotId,
+				{ guestName: "山田" },
+				cookie,
+			);
+
+			expect(res.status).toBe(403);
+			expect(await res.json()).toMatchObject({
+				error: { code: "PROFILE_REQUIRED" },
+			});
+			expect(await findReservationsBySlot(slotId)).toEqual([]);
+		});
+
+		test.each([
+			["名前が空", { guestName: "" }],
+			["名前が空白だけ", { guestName: " 　 " }],
+			["名前が21文字", { guestName: "あ".repeat(21) }],
+			// 1文字はコードポイント単位で数える（絵文字1つ = 1文字）
+			["名前が絵文字21個", { guestName: "😀".repeat(21) }],
+			// 予約者名として全員に表示されるため、表示名と同じく改行や見えない文字は受け付けない
+			["名前に改行", { guestName: "山\n田" }],
+			["名前がゼロ幅スペースだけ", { guestName: "\u200B" }],
+			["名前のキーが無い", {}],
+			// ほかの人として入れられると誤解させないため、余分なキーは黙って無視しない
+			["余分なキーがある", { guestName: "山田", userId: createId() }],
+		])(
+			"%sなら 400 と VALIDATION_ERROR を返し、予約は作られない",
+			async (_, body) => {
+				const slotId = await insertFreeSlot();
+				const { cookie } = await signInWithProfile("teacher");
+
+				const res = await postGuestReservation(slotId, body, cookie);
+
+				expect(res.status).toBe(400);
+				expect(await res.json()).toMatchObject({
+					error: { code: "VALIDATION_ERROR" },
+				});
+				expect(await findReservationsBySlot(slotId)).toEqual([]);
+			},
+		);
+
+		test.each([
+			["20文字", "あ".repeat(20)],
+			["絵文字20個", "😀".repeat(20)],
+		])("名前が%sなら入れられる", async (_, guestName) => {
+			const slotId = await insertFreeSlot();
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await postGuestReservation(slotId, { guestName }, cookie);
+
+			expect(res.status).toBe(200);
+			expect(await findGuestReservationsBySlot(slotId)).toMatchObject([
+				{ guestName },
+			]);
+		});
+
+		test("名前の前後の空白は取り除いて保存する", async () => {
+			const slotId = await insertFreeSlot();
+			const { cookie } = await signInWithProfile("teacher");
+
+			await postGuestReservation(slotId, { guestName: "  山田　" }, cookie);
+
+			expect(await findGuestReservationsBySlot(slotId)).toMatchObject([
+				{ guestName: "山田" },
+			]);
+		});
+
+		test("予約のある枠なら 409 と SLOT_TAKEN を返し、元の予約は変わらない", async () => {
+			const slotId = await insertFreeSlot();
+			const studentId = await insertUser("Shibata", "B3");
+			await insertReservation(slotId, studentId);
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await postGuestReservation(
+				slotId,
+				{ guestName: "山田" },
+				cookie,
+			);
+
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error: { code: "SLOT_TAKEN", message: expect.any(String) },
+			});
+			expect(await findReservationsBySlot(slotId)).toEqual([
+				{ userId: studentId, status: "reserved" },
+			]);
+		});
+
+		test.each([
+			["presentation 以外の枠", FUTURE_DAY, "break", "open"],
+			["休止日の枠", FUTURE_DAY, "presentation", "closed"],
+			["開始時刻を過ぎた枠", PAST_DAY, "presentation", "open"],
+		] as const)(
+			"%sなら 409 と SLOT_NOT_RESERVABLE を返し、予約は作られない",
+			async (_, date, kind, status) => {
+				const slotId = idAt(
+					await insertDay(date, { kinds: [kind], status }),
+					0,
+				);
+				const { cookie } = await signInWithProfile("teacher");
+
+				const res = await postGuestReservation(
+					slotId,
+					{ guestName: "山田" },
+					cookie,
+				);
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: { code: "SLOT_NOT_RESERVABLE" },
+				});
+				expect(await findReservationsBySlot(slotId)).toEqual([]);
+			},
+		);
+
+		test("存在しない枠なら 404 と SLOT_NOT_FOUND を返す", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await postGuestReservation(
+				createId(),
+				{ guestName: "山田" },
+				cookie,
+			);
+
+			expect(res.status).toBe(404);
+			expect(await res.json()).toMatchObject({
+				error: { code: "SLOT_NOT_FOUND" },
+			});
+		});
+	});
+
 	describe("DELETE /api/reservations/:id", () => {
 		async function insertReservationOf(
 			userId: string,
@@ -384,6 +593,37 @@ describe("予約・取消の API（テスト用 DB）", () => {
 				expect(await isReservationExisting(reservationId)).toBe(true);
 			},
 		);
+
+		// FUTURE_DAY に枠を1つ作り、admin が入れたゲストの予約を入れる。予約の id を返す
+		async function insertGuestReservationOnNewSlot() {
+			const slotId = await insertFreeSlot();
+			const creatorId = await insertUser("管理者", "M1", "admin");
+			return insertGuestReservation(slotId, "山田", creatorId);
+		}
+
+		test("teacher がゲストの予約を取り消すと、200 を返し、予約が消える", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			const reservationId = await insertGuestReservationOnNewSlot();
+
+			const res = await deleteReservation(reservationId, cookie);
+
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ id: reservationId });
+			expect(await isReservationExisting(reservationId)).toBe(false);
+		});
+
+		test("student がゲストの予約を取り消すと、403 と FORBIDDEN を返し、予約は残る", async () => {
+			const { cookie } = await signInWithProfile("student");
+			const reservationId = await insertGuestReservationOnNewSlot();
+
+			const res = await deleteReservation(reservationId, cookie);
+
+			expect(res.status).toBe(403);
+			expect(await res.json()).toMatchObject({
+				error: { code: "FORBIDDEN" },
+			});
+			expect(await isReservationExisting(reservationId)).toBe(true);
+		});
 
 		test("存在しない予約なら 404 と RESERVATION_NOT_FOUND を返す", async () => {
 			const { cookie } = await signInWithProfile();

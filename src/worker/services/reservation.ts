@@ -13,10 +13,11 @@ import type { Actor } from "./actor";
 // 予約・取消の「開始前」と境界がずれないよう、同じ isNotStarted から作るためここに置く。
 // 休止で消す予約（services/seminar-day.ts の updateSeminarDayStatus）と、編集できる枠（services/slot.ts の updateSlot）も、
 // 同じ isNotStarted で「開始前」を決める。
-// 役割の変更で teacher にしたときに消す予約（services/user.ts の updateUserRole）は、isReservationCancelableBy をそのまま使う。
-// 卒業にしたときに消す予約（services/grade-promotion.ts の executeGradePromotion）は、同じ条件の isReservationUpcoming を使う。
+// 役割の変更で teacher にしたときに消す予約（services/user.ts の updateUserRole）と、卒業にしたときに消す予約
+// （services/grade-promotion.ts の executeGradePromotion）は、役割によらない isReservationUpcoming を使う。
 // 誰が予約できるか（役割・プロフィール）は shared/user-role.ts の RESERVER_ROLES と middleware/auth.ts の isReserver を共有する。
 // 役割は、入口の確認に加えて INSERT でも確かめる（下の createReservation）。
+// ゲストを入れられるか（役割・プロフィール）は GUEST_RESERVER_ROLES と isGuestReserver を共有し、役割は入口だけで確かめる（下の createGuestReservation）。
 // 枠がすでに埋まっているかは、INSERT では slotId の UNIQUE が、日別の表では予約の有無が決める
 
 // 枠の開始日時がまだ来ていないか。開催日と開始時刻はタイムゾーンを持たないため、日本時間として読んでから比べる
@@ -40,13 +41,21 @@ export function isSlotStarted(now: Date): SQL {
 }
 
 // actor が予約を取り消せるか。admin はいつでも（done も）取り消せる。
+// teacher は自分の予約を持たず、ゲストの予約だけを、いつでも（開始後・done も）取り消せる
+// （ゲストの予約は発表回数に数えないので、消しても誰の記録も変わらず、来なかったゲストの予約をあとから消せるようにするため）。
 // 本人は、done になっておらず、開始前の予約だけ（発表した記録を本人が消せないようにするため）。
 // reservations を含むクエリの中で使う。開始日時は予約の枠から副問い合わせで読むため、slots を結合していなくても使える
 export function isReservationCancelableBy(actor: Actor, now: Date): SQL {
 	if (actor.role === "admin") {
 		return sql`true`;
 	}
-	return sql`(${reservations.userId} = ${actor.id} and ${isReservationUpcoming(now)})`;
+	if (actor.role === "teacher") {
+		// userId is null ではなく guestName で決める。日別の表は予約を left join するため、予約の無い枠（列がすべて NULL）でも
+		// userId is null は真になってしまう
+		return sql`(${reservations.guestName} is not null)`;
+	}
+	// is not null が無いと、ゲストの予約（userId が NULL）で NULL = 'id' が NULL になり、日別の表の isCancelable が false ではなく null で返る
+	return sql`(${reservations.userId} is not null and ${reservations.userId} = ${actor.id} and ${isReservationUpcoming(now)})`;
 }
 
 // 開始前で「済」でない予約か。複数人の予約をまとめて消す処理（卒業）では isReservationCancelableBy の actor を1人に決められず、
@@ -97,6 +106,9 @@ export async function createReservation(
 						id: sql<string>`${createId()}`.as("id"),
 						slotId: slots.id,
 						userId: sql<string>`${userId}`.as("userId"),
+						// ゲストの予約だけが持つ列（列を足したときはここにも足す。上の説明のとおり、Drizzle が順番を確かめる）
+						guestName: sql<string | null>`null`.as("guestName"),
+						createdById: sql<string | null>`null`.as("createdById"),
 						status: sql<"reserved">`'reserved'::"reservationStatus"`.as(
 							"status",
 						),
@@ -152,6 +164,84 @@ export async function createReservation(
 	// 受け付けている枠に入らなかったのは、INSERT の時点で予約があった（UNIQUE とぶつかった）とき。
 	// 「予約が無いなら予約できない枠」と予約の有無から決めると、batch は READ COMMITTED で動くため、
 	// INSERT と SELECT の間にその予約が取り消されたときに、空いている枠を「予約できない」と返してしまう
+	return {
+		ok: false,
+		reason: slot.isAccepting ? "SLOT_TAKEN" : "SLOT_NOT_RESERVABLE",
+	};
+}
+
+export type CreateGuestReservationResult =
+	| {
+			ok: true;
+			reservation: { id: string; slotId: string; status: "reserved" };
+	  }
+	| {
+			ok: false;
+			reason: "SLOT_NOT_FOUND" | "SLOT_TAKEN" | "SLOT_NOT_RESERVABLE";
+	  };
+
+// teacher / admin が、ログインできないゲストを空いている発表枠に入れる。
+// 条件・二重予約の防ぎ方・ロックは createReservation と同じ（表で押せる枠と、ここで入る枠がずれないようにするため）。
+// 操作者の役割は入口（requireRole）だけで確かめ、users の行はロックしない（ほかの管理操作と同じ。役割そのものを変える操作ではないため）
+export async function createGuestReservation(
+	db: Db,
+	{
+		slotId,
+		guestName,
+		createdById,
+		now,
+	}: { slotId: string; guestName: string; createdById: string; now: Date },
+): Promise<CreateGuestReservationResult> {
+	const [inserted, found] = await db.batch([
+		db
+			.insert(reservations)
+			.select((qb) =>
+				qb
+					.select({
+						id: sql<string>`${createId()}`.as("id"),
+						slotId: slots.id,
+						userId: sql<string | null>`null`.as("userId"),
+						guestName: sql<string>`${guestName}`.as("guestName"),
+						createdById: sql<string>`${createdById}`.as("createdById"),
+						status: sql<"reserved">`'reserved'::"reservationStatus"`.as(
+							"status",
+						),
+						createdAt: sql<Date>`now()`.as("createdAt"),
+						updatedAt: sql<Date>`now()`.as("updatedAt"),
+					})
+					.from(slots)
+					.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
+					.where(and(eq(slots.id, slotId), isSlotAcceptingReservation(now)))
+					// 休止・枠の種類の変更と同時に来たときに、休止日や発表以外の枠に予約が残らないようにする（createReservation と同じ理由）
+					.for("share", { of: [seminarDays, slots] }),
+			)
+			.onConflictDoNothing({ target: reservations.slotId })
+			.returning({
+				id: reservations.id,
+				slotId: reservations.slotId,
+				status: reservations.status,
+			}),
+		db
+			.select({
+				isAccepting: sql<boolean>`${isSlotAcceptingReservation(now)}`,
+			})
+			.from(slots)
+			.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
+			.where(eq(slots.id, slotId)),
+	]);
+
+	const reservation = inserted[0];
+	if (reservation) {
+		return {
+			ok: true,
+			reservation: { ...reservation, status: "reserved" },
+		};
+	}
+	const slot = found[0];
+	if (!slot) {
+		return { ok: false, reason: "SLOT_NOT_FOUND" };
+	}
+	// 理由の決め方は createReservation と同じ（予約の有無ではなく、枠が受け付けているかで分ける）
 	return {
 		ok: false,
 		reason: slot.isAccepting ? "SLOT_TAKEN" : "SLOT_NOT_RESERVABLE",

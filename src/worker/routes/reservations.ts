@@ -1,7 +1,11 @@
 import { Hono } from "hono";
 import { API_ERROR_CODES, errorBody } from "../../shared/api-errors";
-import { reservationParamSchema, slotParamSchema } from "../../shared/schemas";
-import { RESERVER_ROLES } from "../../shared/user-role";
+import {
+	guestReservationInputSchema,
+	reservationParamSchema,
+	slotParamSchema,
+} from "../../shared/schemas";
+import { GUEST_RESERVER_ROLES, RESERVER_ROLES } from "../../shared/user-role";
 import { currentTime } from "../clock";
 import { createDb } from "../db/client";
 import {
@@ -10,8 +14,12 @@ import {
 	requireProfile,
 	requireRole,
 } from "../middleware/auth";
-import { cancelReservation, createReservation } from "../services/reservation";
-import { validateParam } from "../validator";
+import {
+	cancelReservation,
+	createGuestReservation,
+	createReservation,
+} from "../services/reservation";
+import { validateJson, validateParam } from "../validator";
 
 // /slots と /reservations の2つのパスを持つため、index.ts では "/" に登録する。
 // "/" に登録したアプリで use() を使うと、ミドルウェアが /api のすべてのパス（/health など）に掛かるため、
@@ -64,6 +72,53 @@ export const reservationRoutes = new Hono<AuthEnv>()
 							"この操作を行う権限がありません",
 						),
 						403,
+					);
+			}
+		},
+	)
+	// ゲスト（ログインできない人）の予約。入れられる役割が上の予約と違うため、パスを分けて入口の役割の確認を分ける
+	.post(
+		"/slots/:slotId/guest-reservations",
+		requireAuth,
+		requireProfile,
+		requireRole(...GUEST_RESERVER_ROLES),
+		validateParam(slotParamSchema),
+		validateJson(guestReservationInputSchema),
+		async (c) => {
+			const result = await createGuestReservation(
+				createDb(c.env.DATABASE_URL),
+				{
+					slotId: c.req.valid("param").slotId,
+					guestName: c.req.valid("json").guestName,
+					createdById: c.get("user").id,
+					now: currentTime(),
+				},
+			);
+
+			if (result.ok) {
+				return c.json({ reservation: result.reservation });
+			}
+			switch (result.reason) {
+				case "SLOT_NOT_FOUND":
+					return c.json(
+						errorBody(API_ERROR_CODES.SLOT_NOT_FOUND, "枠が見つかりません"),
+						404,
+					);
+				case "SLOT_TAKEN":
+					return c.json(
+						errorBody(
+							API_ERROR_CODES.SLOT_TAKEN,
+							"この枠はすでに予約されています",
+						),
+						409,
+					);
+				case "SLOT_NOT_RESERVABLE":
+					return c.json(
+						errorBody(
+							API_ERROR_CODES.SLOT_NOT_RESERVABLE,
+							"この枠は予約できません",
+						),
+						409,
 					);
 			}
 		},
