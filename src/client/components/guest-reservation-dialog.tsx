@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { countCharacters, GUEST_NAME_MAX_LENGTH } from "../../shared/profile";
 import { Button } from "./button";
-import { INPUT_CLASS } from "./class-names";
+import { DIALOG_CLASS, INPUT_CLASS } from "./class-names";
 import type { DaySlot } from "./day-slot-table";
 
 // サーバー（guestReservationInputSchema）と同じく、前後の空白を除いてから数える
@@ -51,13 +51,16 @@ export function GuestReservationDialog({
 
 	const length = guestNameLength(guestName);
 	const isTooLong = length > GUEST_NAME_MAX_LENGTH;
-	const isSubmittable =
-		(errorMessage === null || isResendable) && length > 0 && !isTooLong;
+	// 送れる状態か（失敗していない、または送り直せる失敗）。「入れる」を出すかと、閉じるボタンの文言を決める（ConfirmDialog の isConfirmable と同じ）
+	const isSendable = errorMessage === null || isResendable;
+	// 「入れる」を押せるか。名前が空や上限超えなら押せない
+	const isSubmittable = isSendable && length > 0 && !isTooLong;
 
 	return (
 		<dialog
 			ref={dialogRef}
-			// ReserveChoiceDialog と同じく、まだ開いているはずのとき（Esc で閉じたとき）だけ親に知らせる
+			// close イベントは、閉じたあとに遅れて届く。親が閉じたあと（送信の成功など）に届いた close で、その間に開いた別のダイアログの状態
+			// （親の pendingAction）を消さないよう、まだ開いているはずのとき（Esc などで利用者が閉じたとき）だけ親に知らせる（ReserveChoiceDialog と同じ）
 			onClose={() => {
 				if (isOpen) {
 					onClose();
@@ -74,7 +77,7 @@ export function GuestReservationDialog({
 					event.preventDefault();
 				}
 			}}
-			className="m-auto w-[min(90vw,24rem)] rounded border border-line bg-surface p-4 text-fg shadow-lg backdrop:bg-black/40"
+			className={DIALOG_CLASS}
 		>
 			{slot && (
 				<form
@@ -121,9 +124,9 @@ export function GuestReservationDialog({
 							onClick={onClose}
 							disabled={isPending}
 						>
-							{errorMessage === null || isResendable ? "いいえ" : "閉じる"}
+							{isSendable ? "いいえ" : "閉じる"}
 						</Button>
-						{(errorMessage === null || isResendable) && (
+						{isSendable && (
 							<Button
 								type="submit"
 								variant="primary"

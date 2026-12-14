@@ -221,8 +221,8 @@ export function DayPage() {
 			{/* 開いているダイアログは1つだけにする（pendingAction の種類で出し分ける） */}
 			<ReserveChoiceDialog
 				slot={pendingAction?.kind === "choose" ? pendingAction.slot : null}
-				onReserve={(slot) => openDialog({ kind: "reserve", slot })}
-				onGuest={(slot) => openDialog({ kind: "guest", slot })}
+				onChooseSelf={(slot) => openDialog({ kind: "reserve", slot })}
+				onChooseGuest={(slot) => openDialog({ kind: "guest", slot })}
 				onClose={closeDialog}
 			/>
 			<GuestReservationDialog

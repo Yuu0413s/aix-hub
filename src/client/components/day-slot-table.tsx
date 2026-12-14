@@ -52,7 +52,7 @@ function reserverLabel(slot: DaySlot, isClosed: boolean) {
 }
 
 // 空き枠のボタンの読み上げの文。押したあとに何が起きるかを、できる操作に合わせて伝える
-function reserveLabel(slot: DaySlot) {
+function reserveButtonAriaLabel(slot: DaySlot) {
 	const time = `${slot.startTime}〜${slot.endTime}`;
 	if (slot.isReservable && slot.isGuestReservable) {
 		return `${time} の予約を選ぶ`;
@@ -64,7 +64,7 @@ function reserveLabel(slot: DaySlot) {
 
 const CELL_BUTTON_CLASS = `w-full text-left ${TEXT_LINK_CLASS}`;
 
-// 予約者のセルの中身。押せるかどうかは API が返す isReservable / isCancelable で決める
+// 予約者のセルの中身。押せるかどうかは API が返す isReservable / isGuestReservable / isCancelable で決める
 // （予約できる条件を画面でも書くと、API と食い違ったときに「押せるのに 409 になる」ため）
 function ReserverCell({
 	slot,
@@ -85,7 +85,7 @@ function ReserverCell({
 			<button
 				type="button"
 				onClick={() => onReserve(slot)}
-				aria-label={reserveLabel(slot)}
+				aria-label={reserveButtonAriaLabel(slot)}
 				className={CELL_BUTTON_CLASS}
 			>
 				{label}

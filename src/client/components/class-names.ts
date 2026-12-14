@@ -19,3 +19,9 @@ export const TAB_LINK_CLASS =
 // 背景を bg-surface にするのは、ダークモードでブラウザ標準の白い背景のままにしないため
 export const INPUT_CLASS =
 	"rounded border border-line bg-surface disabled:bg-surface-muted";
+
+// モーダルのダイアログ（<dialog>）の枠。確認・ゲストの名前の入力・予約の選択で、幅と見た目をそろえる。
+// <dialog> にはブラウザが白い背景と黒い文字を付けるため、ダークモードでも読めるよう色をはっきり指定する。
+// 幅は、スマホ（375px）でも横にはみ出さないよう、画面の 90% までにする
+export const DIALOG_CLASS =
+	"m-auto w-[min(90vw,24rem)] rounded border border-line bg-surface p-4 text-fg shadow-lg backdrop:bg-black/40";

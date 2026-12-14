@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Button } from "./button";
+import { DIALOG_CLASS } from "./class-names";
 import type { DaySlot } from "./day-slot-table";
 
 // 自分の予約もゲストの予約もできる人（admin）が空き枠を押したときに、どちらをするか選ぶダイアログ。
@@ -7,14 +8,16 @@ import type { DaySlot } from "./day-slot-table";
 // 選んだあとは、それぞれの確認・入力のダイアログに移る（ここでは送信しない）
 export function ReserveChoiceDialog({
 	slot,
-	onReserve,
-	onGuest,
+	onChooseSelf,
+	onChooseGuest,
 	onClose,
 }: {
 	// 開いている枠。null なら閉じる
 	slot: DaySlot | null;
-	onReserve: (slot: DaySlot) => void;
-	onGuest: (slot: DaySlot) => void;
+	// 「自分で予約する」を選んだとき
+	onChooseSelf: (slot: DaySlot) => void;
+	// 「ゲストを入れる」を選んだとき
+	onChooseGuest: (slot: DaySlot) => void;
 	onClose: () => void;
 }) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
@@ -37,14 +40,15 @@ export function ReserveChoiceDialog({
 	return (
 		<dialog
 			ref={dialogRef}
-			// close イベントは閉じたあとに遅れて届く。選んで次のダイアログに移ったときに、移った先の状態を消さないよう、
-			// まだ開いているはずのとき（Esc で閉じたとき）だけ親に知らせる
+			// close イベントは、閉じたあとに遅れて届く。選ぶダイアログから次のダイアログに移ったときに、移った先の状態（親の pendingAction）を
+			// 消さないよう、まだ開いているはずのとき（Esc などで利用者が閉じたとき）だけ親に知らせる。
+			// ConfirmDialog は、閉じたあとに別のダイアログへ移ることが無いため、この確認をしていない
 			onClose={() => {
 				if (isOpen) {
 					onClose();
 				}
 			}}
-			className="m-auto w-[min(90vw,24rem)] rounded border border-line bg-surface p-4 text-fg shadow-lg backdrop:bg-black/40"
+			className={DIALOG_CLASS}
 		>
 			{slot && (
 				<>
@@ -56,14 +60,14 @@ export function ReserveChoiceDialog({
 						<Button
 							type="button"
 							variant="secondary"
-							onClick={() => onReserve(slot)}
+							onClick={() => onChooseSelf(slot)}
 						>
 							自分で予約する
 						</Button>
 						<Button
 							type="button"
 							variant="secondary"
-							onClick={() => onGuest(slot)}
+							onClick={() => onChooseGuest(slot)}
 						>
 							ゲストを入れる
 						</Button>

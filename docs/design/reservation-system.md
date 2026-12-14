@@ -314,7 +314,7 @@ users ──< reservations >── slots >── seminarDays
 │   │   ├── gemini.ts                Gemini の REST 呼び出し（Files API へ送る → ACTIVE を待つ → 読ませる → 消す）と失敗の分類
 │   │   ├── validator.ts             zod の検証エラーを共通の形の 400 で返す（JSON・クエリ・パス・フォーム）
 │   │   ├── middleware/
-│   │   │   └── auth.ts              requireAuth / requireRole / requireProfile（未登録なら 403）、予約できる人か（isReserver）
+│   │   │   └── auth.ts              requireAuth / requireRole / requireProfile（未登録なら 403）、予約できる人か（isReserver）・ゲストを入れられる人か（isGuestReserver）
 │   │   ├── routes/
 │   │   │   ├── me.ts
 │   │   │   ├── days.ts
@@ -353,10 +353,10 @@ users ──< reservations >── slots >── seminarDays
 │   │   │       ├── day-slots.tsx    その日の枠の編集
 │   │   │       ├── days-import.tsx  学年暦から休止日をまとめて登録
 │   │   │       └── users.tsx
-│   │   ├── components/              ヘッダー・カレンダー・枠の表・確認ダイアログ・全体連絡 など
+│   │   ├── components/              ヘッダー・カレンダー・枠の表・確認ダイアログ・ゲストの予約のダイアログ・全体連絡 など
 │   │   └── lib/
 │   │       ├── api.ts
-│   │       ├── action-error.ts      予約・取消の失敗の文言（日別の表とマイページで共有）
+│   │       ├── action-error.ts      予約・取消・ゲストの予約の失敗の文言（日別の表とマイページで共有）
 │   │       ├── admin-tabs.ts        管理画面のタブの一覧（管理画面と admin のマイページで共有）
 │   │       ├── announcement-error.ts 全体連絡の作成・編集・削除の失敗の文言
 │   │       ├── auth-client.ts       better-auth クライアント・ログイン確認の loader・自分の情報（useMe）
@@ -369,8 +369,8 @@ users ──< reservations >── slots >── seminarDays
 │       ├── date.ts                  日本時間の日付・月の計算、実在する日付か・金曜かの判定、枠の時刻の形式（画面でも使うため zod と分ける）
 │       ├── schedule-template.ts     時間割テンプレート・枠の種類の一覧と表示名・時限の表示（DB の enum もここから作る）
 │       ├── grade.ts                 学年の表示・進級の対応表
-│       ├── user-role.ts             役割の一覧と表示名（DB の enum もここから作る）、予約できる役割（RESERVER_ROLES）
-│       ├── profile.ts               表示名の上限・文字数の数え方（全体連絡の本文でも使う。画面でも使うため zod と分ける）、登録時に学年が要るか
+│       ├── user-role.ts             役割の一覧と表示名（DB の enum もここから作る）、予約できる役割（RESERVER_ROLES）・ゲストを入れられる役割（GUEST_RESERVER_ROLES）
+│       ├── profile.ts               表示名とゲストの名前の上限・文字数の数え方（全体連絡の本文でも使う。画面でも使うため zod と分ける）、登録時に学年が要るか
 │       ├── announcement.ts          全体連絡の本文の上限・開始日が空のときに表示を始める日・入力欄で送る前に止める理由・日付のカレンダーで選べる月と日（画面でも使うため zod と分ける）
 │       ├── seminar-day.ts           休止理由の上限（画面でも使うため zod と分ける）
 │       ├── academic-calendar.ts     学年暦のファイルの上限・形式、一度に休止にできる日数、候補の種類（画面でも使うため zod と分ける）

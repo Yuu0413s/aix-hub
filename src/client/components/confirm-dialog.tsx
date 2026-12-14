@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Button } from "./button";
+import { DIALOG_CLASS } from "./class-names";
 
 // 「はい／いいえ」で確かめるダイアログ。ブラウザ標準の <dialog> を使う（設計メモ「画面」）。
 // showModal() で開くと、背景の操作を止め、Esc で閉じられ、フォーカスもダイアログの中に移る
@@ -63,8 +64,7 @@ export function ConfirmDialog({
 					event.preventDefault();
 				}
 			}}
-			// <dialog> にはブラウザが白い背景と黒い文字を付けるため、ダークモードでも読めるよう色をはっきり指定する
-			className="m-auto w-[min(90vw,24rem)] rounded border border-line bg-surface p-4 text-fg shadow-lg backdrop:bg-black/40"
+			className={DIALOG_CLASS}
 		>
 			<p className="text-sm">{message}</p>
 			{errorMessage && (

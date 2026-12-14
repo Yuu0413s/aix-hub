@@ -58,8 +58,9 @@ export function isReservationCancelableBy(actor: Actor, now: Date): SQL {
 	return sql`(${reservations.userId} is not null and ${reservations.userId} = ${actor.id} and ${isReservationUpcoming(now)})`;
 }
 
-// 開始前で「済」でない予約か。複数人の予約をまとめて消す処理（卒業）では isReservationCancelableBy の actor を1人に決められず、
-// 操作者の admin を渡すと常に真になるため、役割によらないこの条件を使う
+// 開始前で「済」でない予約か。役割によらない条件がほしい次の2か所で使う。
+// - 複数人の予約をまとめて消す処理（卒業）: isReservationCancelableBy の actor を1人に決められず、操作者の admin を渡すと常に真になるため
+// - 役割を teacher に変えたときに本人の予約を消す処理（services/user.ts）: isReservationCancelableBy の teacher は「ゲストの予約すべて」を指すため
 export function isReservationUpcoming(now: Date): SQL {
 	// Drizzle の exists() は sql で書いた文を括弧で囲まず、構文エラーになるため、exists (...) を直接書く
 	return sql`(${reservations.status} = 'reserved' and exists (
@@ -68,18 +69,44 @@ export function isReservationUpcoming(now: Date): SQL {
 	))`;
 }
 
+// 予約（普通の予約・ゲストの予約）を入れたときに返す形
+type CreatedReservation = { id: string; slotId: string; status: "reserved" };
+
+// 枠の予約が入らなかった理由のうち、枠の状態で決まるもの（普通の予約とゲストの予約で共通）
+export type SlotRejectionReason =
+	| "SLOT_NOT_FOUND"
+	| "SLOT_TAKEN"
+	| "SLOT_NOT_RESERVABLE";
+
+// 予約が入らなかったときに、枠があるか・受け付けているかを調べる SELECT。INSERT と batch で一緒に送る（通信を1往復で済ませるため）
+function selectSlotAcceptance(db: Db, slotId: string, now: Date) {
+	return db
+		.select({
+			isAccepting: sql<boolean>`${isSlotAcceptingReservation(now)}`,
+		})
+		.from(slots)
+		.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
+		.where(eq(slots.id, slotId));
+}
+
+// selectSlotAcceptance の結果から、入らなかった理由を決める。
+// 受け付けている枠に入らなかったのは、INSERT の時点で予約があった（UNIQUE とぶつかった）とき。
+// 「予約が無いなら予約できない枠」と予約の有無から決めると、batch は READ COMMITTED で動くため、
+// INSERT と SELECT の間にその予約が取り消されたときに、空いている枠を「予約できない」と返してしまう
+function determineSlotRejectionReason(
+	slot: { isAccepting: boolean } | undefined,
+): SlotRejectionReason {
+	if (!slot) {
+		return "SLOT_NOT_FOUND";
+	}
+	return slot.isAccepting ? "SLOT_TAKEN" : "SLOT_NOT_RESERVABLE";
+}
+
 export type CreateReservationResult =
-	| {
-			ok: true;
-			reservation: { id: string; slotId: string; status: "reserved" };
-	  }
+	| { ok: true; reservation: CreatedReservation }
 	| {
 			ok: false;
-			reason:
-				| "SLOT_NOT_FOUND"
-				| "SLOT_TAKEN"
-				| "SLOT_NOT_RESERVABLE"
-				| "FORBIDDEN";
+			reason: SlotRejectionReason | "FORBIDDEN";
 	  };
 
 export async function createReservation(
@@ -99,14 +126,15 @@ export async function createReservation(
 		db
 			.insert(reservations)
 			// select のビルダーで渡し、Drizzle に「キーの名前と順番が reservations の列と同じか」を確かめさせる
-			// （services/seminar-day.ts と同じ理由）。そのため、既定値のある列も省略せずに選ぶ
+			// （services/seminar-day.ts と同じ理由）。そのため、既定値のある列も省略せずに選ぶ。
+			// 列を足したときは、ここと createGuestReservation の INSERT の両方に足す（足りなくても型チェックは通り、実行時に Insert select error になる）
 			.select((qb) =>
 				qb
 					.select({
 						id: sql<string>`${createId()}`.as("id"),
 						slotId: slots.id,
 						userId: sql<string>`${userId}`.as("userId"),
-						// ゲストの予約だけが持つ列（列を足したときはここにも足す。上の説明のとおり、Drizzle が順番を確かめる）
+						// ゲストの予約だけが持つ列。普通の予約では NULL にする
 						guestName: sql<string | null>`null`.as("guestName"),
 						createdById: sql<string | null>`null`.as("createdById"),
 						status: sql<"reserved">`'reserved'::"reservationStatus"`.as(
@@ -136,13 +164,7 @@ export async function createReservation(
 				slotId: reservations.slotId,
 				status: reservations.status,
 			}),
-		db
-			.select({
-				isAccepting: sql<boolean>`${isSlotAcceptingReservation(now)}`,
-			})
-			.from(slots)
-			.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
-			.where(eq(slots.id, slotId)),
+		selectSlotAcceptance(db, slotId, now),
 		db.select({ id: users.id }).from(users).where(isReservingUser),
 	]);
 
@@ -157,28 +179,12 @@ export async function createReservation(
 	if (reservers.length === 0) {
 		return { ok: false, reason: "FORBIDDEN" };
 	}
-	const slot = found[0];
-	if (!slot) {
-		return { ok: false, reason: "SLOT_NOT_FOUND" };
-	}
-	// 受け付けている枠に入らなかったのは、INSERT の時点で予約があった（UNIQUE とぶつかった）とき。
-	// 「予約が無いなら予約できない枠」と予約の有無から決めると、batch は READ COMMITTED で動くため、
-	// INSERT と SELECT の間にその予約が取り消されたときに、空いている枠を「予約できない」と返してしまう
-	return {
-		ok: false,
-		reason: slot.isAccepting ? "SLOT_TAKEN" : "SLOT_NOT_RESERVABLE",
-	};
+	return { ok: false, reason: determineSlotRejectionReason(found[0]) };
 }
 
 export type CreateGuestReservationResult =
-	| {
-			ok: true;
-			reservation: { id: string; slotId: string; status: "reserved" };
-	  }
-	| {
-			ok: false;
-			reason: "SLOT_NOT_FOUND" | "SLOT_TAKEN" | "SLOT_NOT_RESERVABLE";
-	  };
+	| { ok: true; reservation: CreatedReservation }
+	| { ok: false; reason: SlotRejectionReason };
 
 // teacher / admin が、ログインできないゲストを空いている発表枠に入れる。
 // 条件・二重予約の防ぎ方・ロックは createReservation と同じ（表で押せる枠と、ここで入る枠がずれないようにするため）。
@@ -195,6 +201,7 @@ export async function createGuestReservation(
 	const [inserted, found] = await db.batch([
 		db
 			.insert(reservations)
+			// 列をすべて定義と同じ順で選ぶ理由と、列を足したときに両方の INSERT を直すことは、createReservation の説明のとおり
 			.select((qb) =>
 				qb
 					.select({
@@ -221,13 +228,7 @@ export async function createGuestReservation(
 				slotId: reservations.slotId,
 				status: reservations.status,
 			}),
-		db
-			.select({
-				isAccepting: sql<boolean>`${isSlotAcceptingReservation(now)}`,
-			})
-			.from(slots)
-			.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
-			.where(eq(slots.id, slotId)),
+		selectSlotAcceptance(db, slotId, now),
 	]);
 
 	const reservation = inserted[0];
@@ -237,15 +238,7 @@ export async function createGuestReservation(
 			reservation: { ...reservation, status: "reserved" },
 		};
 	}
-	const slot = found[0];
-	if (!slot) {
-		return { ok: false, reason: "SLOT_NOT_FOUND" };
-	}
-	// 理由の決め方は createReservation と同じ（予約の有無ではなく、枠が受け付けているかで分ける）
-	return {
-		ok: false,
-		reason: slot.isAccepting ? "SLOT_TAKEN" : "SLOT_NOT_RESERVABLE",
-	};
+	return { ok: false, reason: determineSlotRejectionReason(found[0]) };
 }
 
 export type CancelReservationResult =

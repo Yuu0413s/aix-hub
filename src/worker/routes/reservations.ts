@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { API_ERROR_CODES, errorBody } from "../../shared/api-errors";
 import {
 	guestReservationInputSchema,
@@ -18,8 +18,36 @@ import {
 	cancelReservation,
 	createGuestReservation,
 	createReservation,
+	type SlotRejectionReason,
 } from "../services/reservation";
 import { validateJson, validateParam } from "../validator";
+
+// 枠の状態で予約が入らなかったときの応答。普通の予約とゲストの予約で、同じ理由に同じ文言を返すため1か所にまとめる
+function slotRejectionResponse(
+	c: Context<AuthEnv>,
+	reason: SlotRejectionReason,
+) {
+	switch (reason) {
+		case "SLOT_NOT_FOUND":
+			return c.json(
+				errorBody(API_ERROR_CODES.SLOT_NOT_FOUND, "枠が見つかりません"),
+				404,
+			);
+		case "SLOT_TAKEN":
+			return c.json(
+				errorBody(API_ERROR_CODES.SLOT_TAKEN, "この枠はすでに予約されています"),
+				409,
+			);
+		case "SLOT_NOT_RESERVABLE":
+			return c.json(
+				errorBody(
+					API_ERROR_CODES.SLOT_NOT_RESERVABLE,
+					"この枠は予約できません",
+				),
+				409,
+			);
+	}
+}
 
 // /slots と /reservations の2つのパスを持つため、index.ts では "/" に登録する。
 // "/" に登録したアプリで use() を使うと、ミドルウェアが /api のすべてのパス（/health など）に掛かるため、
@@ -42,38 +70,17 @@ export const reservationRoutes = new Hono<AuthEnv>()
 			if (result.ok) {
 				return c.json({ reservation: result.reservation });
 			}
-			switch (result.reason) {
-				case "SLOT_NOT_FOUND":
-					return c.json(
-						errorBody(API_ERROR_CODES.SLOT_NOT_FOUND, "枠が見つかりません"),
-						404,
-					);
-				case "SLOT_TAKEN":
-					return c.json(
-						errorBody(
-							API_ERROR_CODES.SLOT_TAKEN,
-							"この枠はすでに予約されています",
-						),
-						409,
-					);
-				case "SLOT_NOT_RESERVABLE":
-					return c.json(
-						errorBody(
-							API_ERROR_CODES.SLOT_NOT_RESERVABLE,
-							"この枠は予約できません",
-						),
-						409,
-					);
-				// 入口の確認を通ったあとに、管理者が teacher に変えたとき
-				case "FORBIDDEN":
-					return c.json(
-						errorBody(
-							API_ERROR_CODES.FORBIDDEN,
-							"この操作を行う権限がありません",
-						),
-						403,
-					);
+			// 入口の確認を通ったあとに、管理者が teacher に変えたとき
+			if (result.reason === "FORBIDDEN") {
+				return c.json(
+					errorBody(
+						API_ERROR_CODES.FORBIDDEN,
+						"この操作を行う権限がありません",
+					),
+					403,
+				);
 			}
+			return slotRejectionResponse(c, result.reason);
 		},
 	)
 	// ゲスト（ログインできない人）の予約。入れられる役割が上の予約と違うため、パスを分けて入口の役割の確認を分ける
@@ -98,29 +105,7 @@ export const reservationRoutes = new Hono<AuthEnv>()
 			if (result.ok) {
 				return c.json({ reservation: result.reservation });
 			}
-			switch (result.reason) {
-				case "SLOT_NOT_FOUND":
-					return c.json(
-						errorBody(API_ERROR_CODES.SLOT_NOT_FOUND, "枠が見つかりません"),
-						404,
-					);
-				case "SLOT_TAKEN":
-					return c.json(
-						errorBody(
-							API_ERROR_CODES.SLOT_TAKEN,
-							"この枠はすでに予約されています",
-						),
-						409,
-					);
-				case "SLOT_NOT_RESERVABLE":
-					return c.json(
-						errorBody(
-							API_ERROR_CODES.SLOT_NOT_RESERVABLE,
-							"この枠は予約できません",
-						),
-						409,
-					);
-			}
+			return slotRejectionResponse(c, result.reason);
 		},
 	)
 	.delete(
