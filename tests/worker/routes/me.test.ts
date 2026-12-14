@@ -551,6 +551,7 @@ describe("GET /api/me/reservations（テスト用 DB）", () => {
 		insertDayWithSlots,
 		insertUser,
 		insertReservation,
+		insertGuestReservation,
 		insertReservationOnNewSlot,
 		signInWithProfile,
 	} = testData(testUsers);
@@ -693,6 +694,30 @@ describe("GET /api/me/reservations（テスト用 DB）", () => {
 		// 空振りを防ぐため、数えなかった reserved も一覧には入っていることを確かめる
 		expect(body.reservations).toHaveLength(3);
 		expect(body.presentationCount).toBe(2);
+	});
+
+	// ゲストの予約は入れた人の予約ではない。admin は自分でも予約するため、入れたゲストの分が混ざると一覧と回数が狂う
+	test("admin が入れたゲストの予約は、done も含めて、その admin の一覧にも発表回数にも入らない", async () => {
+		const { cookie, userId } = await signInWithProfile("admin");
+		const ownId = await insertReservationOnNewSlot(PAST_DAY, userId, "done");
+		const guestSlotIds = await insertDayWithSlots(FUTURE_DAY, [
+			{ period: 3, startTime: "13:30", endTime: "13:50", kind: "presentation" },
+		]);
+		const guestPastSlotIds = await insertDayWithSlots(EARLIER_PAST_DAY, [
+			{ period: 3, startTime: "13:30", endTime: "13:50", kind: "presentation" },
+		]);
+		await insertGuestReservation(idAt(guestSlotIds, 0), "山田", userId);
+		await insertGuestReservation(
+			idAt(guestPastSlotIds, 0),
+			"佐藤",
+			userId,
+			"done",
+		);
+
+		const body = await fetchReservationsBody(cookie);
+
+		expect(body.reservations.map((r) => r.id)).toEqual([ownId]);
+		expect(body.presentationCount).toBe(1);
 	});
 
 	describe("isCancelable（取り消せるか）", () => {

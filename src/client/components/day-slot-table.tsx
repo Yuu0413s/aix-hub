@@ -27,8 +27,13 @@ function periodRowSpans(slots: DaySlot[]): number[] {
 	return spans;
 }
 
-// 予約者の表示名。予約にはプロフィールの登録が要るため通常は起きないが、DB の列は NULL を許すため、空欄にせず分かるようにする
+// 予約者の表示名。日別の表・確認ダイアログ・今日の予約者・枠の編集で、同じ出し方にするためここにまとめる。
+// ゲスト（ログインできない人）は学年が無いため、学年の位置に「ゲスト」と出して学生と見分けられるようにする
 export function reserverName(reservation: Reservation) {
+	if (reservation.guestName !== null) {
+		return `${reservation.guestName}(ゲスト)`;
+	}
+	// 予約にはプロフィールの登録が要るため通常は起きないが、DB の列は NULL を許すため、空欄にせず分かるようにする
 	return formatDisplayName(
 		reservation.displayName ?? "名前未登録",
 		reservation.grade,
@@ -46,9 +51,20 @@ function reserverLabel(slot: DaySlot, isClosed: boolean) {
 	return isClosed ? "—" : "空き";
 }
 
+// 空き枠のボタンの読み上げの文。押したあとに何が起きるかを、できる操作に合わせて伝える
+function reserveButtonAriaLabel(slot: DaySlot) {
+	const time = `${slot.startTime}〜${slot.endTime}`;
+	if (slot.isReservable && slot.isGuestReservable) {
+		return `${time} の予約を選ぶ`;
+	}
+	return slot.isGuestReservable
+		? `${time} にゲストを入れる`
+		: `${time} を予約する`;
+}
+
 const CELL_BUTTON_CLASS = `w-full text-left ${TEXT_LINK_CLASS}`;
 
-// 予約者のセルの中身。押せるかどうかは API が返す isReservable / isCancelable で決める
+// 予約者のセルの中身。押せるかどうかは API が返す isReservable / isGuestReservable / isCancelable で決める
 // （予約できる条件を画面でも書くと、API と食い違ったときに「押せるのに 409 になる」ため）
 function ReserverCell({
 	slot,
@@ -63,12 +79,13 @@ function ReserverCell({
 }) {
 	const { reservation } = slot;
 	const label = reserverLabel(slot, isClosed);
-	if (slot.isReservable) {
+	// 自分の予約とゲストのどちらができるかは呼び出し側（routes/day.tsx）が分ける。ここでは押せるかと読み上げの文だけを決める
+	if (slot.isReservable || slot.isGuestReservable) {
 		return (
 			<button
 				type="button"
 				onClick={() => onReserve(slot)}
-				aria-label={`${slot.startTime}〜${slot.endTime} を予約する`}
+				aria-label={reserveButtonAriaLabel(slot)}
 				className={CELL_BUTTON_CLASS}
 			>
 				{label}

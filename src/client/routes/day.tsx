@@ -11,18 +11,43 @@ import {
 	type Reservation,
 	reserverName,
 } from "../components/day-slot-table";
-import { actionErrorMessage } from "../lib/action-error";
+import { GuestReservationDialog } from "../components/guest-reservation-dialog";
+import { ReserveChoiceDialog } from "../components/reserve-choice-dialog";
+import {
+	actionErrorMessage,
+	guestReservationErrorMessage,
+	isGuestNameRejected,
+} from "../lib/action-error";
 import { ApiError, api, isClientError, readErrorCode } from "../lib/api";
 import { dayQueryOptions } from "../lib/day-query";
 import { formatDate } from "../lib/format-date";
 
 // 確認ダイアログで何をしようとしているか。取消は、押したときの予約の id を持つ
 // （ダイアログを開いている間に表が取り直されても、確かめた予約とは別の予約を消さないため）
-type PendingAction =
+type ConfirmAction =
 	| { kind: "reserve"; slot: DaySlot }
 	| { kind: "cancel"; slot: DaySlot; reservation: Reservation };
 
-function confirmMessage(action: PendingAction) {
+// どのダイアログを開いているか。choose は admin が自分の予約とゲストのどちらにするかを選ぶダイアログ、
+// guest はゲストの名前を入れるダイアログ
+type PendingAction =
+	| ConfirmAction
+	| { kind: "choose"; slot: DaySlot }
+	| { kind: "guest"; slot: DaySlot };
+
+// 送信するときの入力。ゲストの名前は入力のダイアログの中にあり、開いた時点の PendingAction には無いため分ける
+// （PendingAction に名前を持たせると、入力のたびに状態を書き換えることになり、送った名前との対応が分かりにくくなる）
+type ActionInput =
+	| ConfirmAction
+	| { kind: "guest"; slot: DaySlot; guestName: string };
+
+function isConfirmAction(
+	action: PendingAction | null,
+): action is ConfirmAction {
+	return action?.kind === "reserve" || action?.kind === "cancel";
+}
+
+function confirmMessage(action: ConfirmAction) {
 	const time = `${action.slot.startTime}〜${action.slot.endTime}`;
 	// 取消は、admin が他人の予約を消すこともあるため、誰の予約かを出す（間違えて消さないように）
 	return action.kind === "reserve"
@@ -43,6 +68,24 @@ function errorMessage(error: unknown) {
 	}
 }
 
+function sendAction(action: ActionInput) {
+	switch (action.kind) {
+		case "reserve":
+			return api.api.slots[":slotId"].reservations.$post({
+				param: { slotId: action.slot.id },
+			});
+		case "guest":
+			return api.api.slots[":slotId"]["guest-reservations"].$post({
+				param: { slotId: action.slot.id },
+				json: { guestName: action.guestName },
+			});
+		case "cancel":
+			return api.api.reservations[":id"].$delete({
+				param: { id: action.reservation.id },
+			});
+	}
+}
+
 export function DayPage() {
 	// ルートの定義（/days/:date）で必ず入るが、型の上では undefined がありうるため空文字にする（API が 400 を返す）
 	const { date = "" } = useParams();
@@ -58,15 +101,8 @@ export function DayPage() {
 		null,
 	);
 	const actionMutation = useMutation({
-		mutationFn: async (action: PendingAction) => {
-			const res =
-				action.kind === "reserve"
-					? await api.api.slots[":slotId"].reservations.$post({
-							param: { slotId: action.slot.id },
-						})
-					: await api.api.reservations[":id"].$delete({
-							param: { id: action.reservation.id },
-						});
+		mutationFn: async (action: ActionInput) => {
+			const res = await sendAction(action);
 			if (!res.ok) {
 				throw new ApiError(
 					res.status,
@@ -95,6 +131,15 @@ export function DayPage() {
 			queryClient.invalidateQueries({ queryKey: ["days"] }),
 			queryClient.invalidateQueries({ queryKey: ["me", "reservations"] }),
 		]);
+	}
+
+	// 空き枠を押したとき。できる操作が1つならそのダイアログを、両方できれば（admin）選ぶダイアログを開く
+	function openReserveDialog(slot: DaySlot) {
+		if (slot.isReservable && slot.isGuestReservable) {
+			openDialog({ kind: "choose", slot });
+			return;
+		}
+		openDialog({ kind: slot.isGuestReservable ? "guest" : "reserve", slot });
 	}
 
 	function openDialog(action: PendingAction) {
@@ -161,7 +206,7 @@ export function DayPage() {
 							<DaySlotTable
 								slots={data.slots}
 								isClosed={data.day.status === "closed"}
-								onReserve={(slot) => openDialog({ kind: "reserve", slot })}
+								onReserve={openReserveDialog}
 								onCancel={(slot, reservation) =>
 									openDialog({ kind: "cancel", slot, reservation })
 								}
@@ -173,9 +218,41 @@ export function DayPage() {
 				</>
 			)}
 
+			{/* 開いているダイアログは1つだけにする（pendingAction の種類で出し分ける） */}
+			<ReserveChoiceDialog
+				slot={pendingAction?.kind === "choose" ? pendingAction.slot : null}
+				onChooseSelf={(slot) => openDialog({ kind: "reserve", slot })}
+				onChooseGuest={(slot) => openDialog({ kind: "guest", slot })}
+				onClose={closeDialog}
+			/>
+			<GuestReservationDialog
+				slot={pendingAction?.kind === "guest" ? pendingAction.slot : null}
+				isPending={actionMutation.isPending}
+				errorMessage={
+					actionMutation.isError
+						? guestReservationErrorMessage(actionMutation.error)
+						: null
+				}
+				isResendable={
+					!isClientError(actionMutation.error) ||
+					isGuestNameRejected(actionMutation.error)
+				}
+				onSubmit={(guestName) => {
+					if (pendingAction?.kind === "guest") {
+						actionMutation.mutate({
+							kind: "guest",
+							slot: pendingAction.slot,
+							guestName,
+						});
+					}
+				}}
+				onClose={closeDialog}
+			/>
 			<ConfirmDialog
-				isOpen={pendingAction !== null}
-				message={pendingAction ? confirmMessage(pendingAction) : ""}
+				isOpen={isConfirmAction(pendingAction)}
+				message={
+					isConfirmAction(pendingAction) ? confirmMessage(pendingAction) : ""
+				}
 				isPending={actionMutation.isPending}
 				errorMessage={
 					actionMutation.isError
@@ -185,7 +262,7 @@ export function DayPage() {
 				isResendable={!isClientError(actionMutation.error)}
 				confirmVariant={pendingAction?.kind === "cancel" ? "danger" : "primary"}
 				onConfirm={() => {
-					if (pendingAction) {
+					if (isConfirmAction(pendingAction)) {
 						actionMutation.mutate(pendingAction);
 					}
 				}}

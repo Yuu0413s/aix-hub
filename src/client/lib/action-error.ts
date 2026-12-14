@@ -37,3 +37,18 @@ function knownActionErrorMessage(error: unknown) {
 			return null;
 	}
 }
+
+// ゲストの予約の失敗の文言。名前の検証の失敗（400）だけはゲストの予約にしか無いため、ここで足し、ほかは予約・取消と同じ文言にする
+export function guestReservationErrorMessage(error: unknown) {
+	if (isGuestNameRejected(error)) {
+		return "ゲストの名前を確かめてください（改行や見えない文字は使えません）";
+	}
+	return actionErrorMessage(error);
+}
+
+// 名前を直せば送り直せる失敗か。ほかの 4xx と違い、送り直しで結果が変わるため、入力のダイアログで「入れる」を残すのに使う
+export function isGuestNameRejected(error: unknown) {
+	return (
+		error instanceof ApiError && error.code === API_ERROR_CODES.VALIDATION_ERROR
+	);
+}

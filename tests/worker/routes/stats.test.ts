@@ -41,6 +41,7 @@ describe("GET /api/stats/presentations（テスト用 DB）", () => {
 		insertDay,
 		insertUser,
 		insertReservation,
+		insertGuestReservation,
 		insertReservationOnNewSlot,
 		signInWithProfile,
 	} = testData(testUsers);
@@ -115,6 +116,26 @@ describe("GET /api/stats/presentations（テスト用 DB）", () => {
 
 			expect(await statsOf(res, [userId])).toMatchObject([
 				{ id: userId, presentationCount: 2 },
+			]);
+		});
+
+		// ゲストの予約は userId を持たないため、入れた admin を含め、誰の回数にもならない
+		test("ゲストの done の予約は、入れた admin を含め、誰の回数にも数えない", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			const adminId = await insertUser("管理者", "M1", "admin");
+			const studentId = await insertUser("Shibata", "B3");
+			const slotIds = await insertDay(DAY, {
+				kinds: ["presentation", "presentation"],
+			});
+			await insertGuestReservation(idAt(slotIds, 0), "山田", adminId, "done");
+			await insertReservation(idAt(slotIds, 1), studentId, "done");
+
+			const res = await getPresentations(cookie);
+
+			// 学生の done は数えていることを確かめ、回数の数え方そのものが壊れて 0 になっているのではないと分かるようにする
+			expect(await statsOf(res, [adminId, studentId])).toMatchObject([
+				{ id: studentId, presentationCount: 1 },
+				{ id: adminId, presentationCount: 0 },
 			]);
 		});
 

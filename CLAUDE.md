@@ -28,7 +28,7 @@
 │   │   ├── components/  画面の部品（ヘッダー・カレンダー・全体連絡など）
 │   │   └── lib/
 │   │       ├── api.ts          Hono RPC クライアント
-│   │       ├── action-error.ts 予約・取消の失敗の文言（日別の表とマイページで共有）
+│   │       ├── action-error.ts 予約・取消・ゲストの予約の失敗の文言（日別の表とマイページで共有）
 │   │       ├── admin-tabs.ts   管理画面のタブの一覧（管理画面と admin のマイページで共有）
 │   │       ├── announcement-error.ts 全体連絡の作成・編集・削除の失敗の文言
 │   │       ├── auth-client.ts  better-auth クライアント・ログイン確認の loader・自分の情報（useMe）

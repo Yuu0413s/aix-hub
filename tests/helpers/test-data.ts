@@ -88,6 +88,21 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 		return id;
 	}
 
+	// ゲストの予約を作り、id を返す。createdById は入れた人（片付けで、その人と一緒に消える）
+	async function insertGuestReservation(
+		slotId: string,
+		guestName: string,
+		createdById: string,
+		status: ReservationStatus = "reserved",
+	): Promise<string> {
+		const id = createId();
+		await testUsers
+			.db()
+			.insert(reservations)
+			.values({ id, slotId, guestName, createdById, status });
+		return id;
+	}
+
 	return {
 		insertDayWithSlots,
 
@@ -129,6 +144,8 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 
 		insertReservation,
 
+		insertGuestReservation,
+
 		// date の開催日に presentation の枠を1つ作り、userId の予約を入れる。予約の id を返す
 		async insertReservationOnNewSlot(
 			date: string,
@@ -151,6 +168,19 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 			return testUsers
 				.db()
 				.select({ userId: reservations.userId, status: reservations.status })
+				.from(reservations)
+				.where(eq(reservations.slotId, slotId));
+		},
+
+		// 枠に入っているゲストの予約（名前・入れた人・状態）。findReservationsBySlot は既存のテストが完全一致で比べているため形を変えず、別に持つ
+		findGuestReservationsBySlot(slotId: string) {
+			return testUsers
+				.db()
+				.select({
+					guestName: reservations.guestName,
+					createdById: reservations.createdById,
+					status: reservations.status,
+				})
 				.from(reservations)
 				.where(eq(reservations.slotId, slotId));
 		},

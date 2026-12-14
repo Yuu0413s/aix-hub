@@ -148,25 +148,46 @@ export const slots = pgTable(
 	],
 );
 
-// 予約。実施済み（done）も残し、発表回数は done の件数で数える。取消は行を物理削除する
-export const reservations = pgTable("reservations", {
-	id: text().primaryKey(),
-	// 二重予約は、確認してから入れるのではなくこの UNIQUE で防ぐ（確認と登録の間に別の予約が割り込めないように）
-	slotId: text()
-		.notNull()
-		.unique()
-		.references(() => slots.id, { onDelete: "restrict" }),
-	userId: text()
-		.notNull()
-		.references(() => users.id, { onDelete: "restrict" }),
-	status: reservationStatus().notNull().default("reserved"),
-	createdAt: timestamptz().notNull().defaultNow(),
-	// DB のトリガーは使わず、Drizzle で更新するときに今の時刻を入れる
-	updatedAt: timestamptz()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-});
+// 予約。実施済み（done）も残し、発表回数は userId のある done の件数で数える。取消は行を物理削除する。
+// ログインできない人（ゲスト）の予約も同じ表に入れる（Issue #58）。別の表にすると、普通の予約とゲストの予約が
+// 同じ枠に1つずつ入れられ、slotId の UNIQUE で二重予約を防げないため。
+// ゲストの予約は userId を持たないので、userId で数える発表回数・マイページには、条件を足さなくても入らない
+export const reservations = pgTable(
+	"reservations",
+	{
+		id: text().primaryKey(),
+		// 二重予約は、確認してから入れるのではなくこの UNIQUE で防ぐ（確認と登録の間に別の予約が割り込めないように）
+		slotId: text()
+			.notNull()
+			.unique()
+			.references(() => slots.id, { onDelete: "restrict" }),
+		// ゲストの予約では NULL（下の CHECK で、guestName とどちらか一方だけにする）
+		userId: text().references(() => users.id, { onDelete: "restrict" }),
+		guestName: text(),
+		// ゲストの予約を入れた人。誰が入れたかを DB で追えるようにするため記録する（画面には出さない）。
+		// 作成者を userId に入れないのは、admin が入れたゲストの「済」が admin の発表回数に数えられるため
+		createdById: text().references(() => users.id, { onDelete: "restrict" }),
+		status: reservationStatus().notNull().default("reserved"),
+		createdAt: timestamptz().notNull().defaultNow(),
+		// DB のトリガーは使わず、Drizzle で更新するときに今の時刻を入れる
+		updatedAt: timestamptz()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		// 予約者は、ログインできる人（userId）かゲスト（guestName）のどちらか一方だけ
+		check(
+			"reservations_userId_guestName_check",
+			sql`(${table.userId} is null) <> (${table.guestName} is null)`,
+		),
+		// 作成者はゲストの予約にだけ入れる。普通の予約にも入れると、userId と同じ値を二重に持つことになるため
+		check(
+			"reservations_guestName_createdById_check",
+			sql`(${table.guestName} is null) = (${table.createdById} is null)`,
+		),
+	],
+);
 
 // 全体連絡。金曜の日付ごとに書き、表示期間中はトップに出す（設計メモ「全体連絡」）
 export const announcements = pgTable(

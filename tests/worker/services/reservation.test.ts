@@ -4,11 +4,16 @@ import type { SlotKind } from "../../../src/shared/schedule-template";
 import { reservations } from "../../../src/worker/db/schema";
 import {
 	cancelReservation,
+	createGuestReservation,
 	createReservation,
 	markPastReservationsDone,
 } from "../../../src/worker/services/reservation";
 import { useTestUsers } from "../../helpers/sign-in";
-import { idAt, testData } from "../../helpers/test-data";
+import {
+	idAt,
+	type ReservationStatus,
+	testData,
+} from "../../helpers/test-data";
 import { deleteSeminarDaysBetween } from "../../helpers/test-db";
 
 // 予約・取消のテストで使う期間（毎回この期間だけを片付ける）。ほかのテストが使っていない 2034 年にする
@@ -21,8 +26,14 @@ const NEXT_DAY = new Date("2034-03-04T09:00:00+09:00");
 
 describe("createReservation（テスト用 DB）", () => {
 	const testUsers = useTestUsers();
-	const { insertDay, insertUser, insertReservation, findReservationsBySlot } =
-		testData(testUsers);
+	const {
+		insertDay,
+		insertUser,
+		insertReservation,
+		insertGuestReservation,
+		findReservationsBySlot,
+		findGuestReservationsBySlot,
+	} = testData(testUsers);
 
 	beforeEach(async () => {
 		await deleteSeminarDaysBetween(testUsers.db(), TEST_RANGE);
@@ -111,6 +122,24 @@ describe("createReservation（テスト用 DB）", () => {
 		expect(result).toMatchObject({ ok: true });
 		expect(await findReservationsBySlot(slotId)).toEqual([
 			{ userId, status: "reserved" },
+		]);
+	});
+
+	test("ゲストの予約がある枠に予約すると SLOT_TAKEN を返し、ゲストの予約は元のまま", async () => {
+		const slotIds = await insertDay(DAY, { kinds: ["presentation"] });
+		const slotId = idAt(slotIds, 0);
+		const creatorId = await insertUser("森谷", null, "teacher");
+		await insertGuestReservation(slotId, "山田", creatorId);
+
+		const result = await createReservation(testUsers.db(), {
+			slotId,
+			userId: await insertUser("Shibata", "B3"),
+			now: BEFORE_START,
+		});
+
+		expect(result).toEqual({ ok: false, reason: "SLOT_TAKEN" });
+		expect(await findGuestReservationsBySlot(slotId)).toEqual([
+			{ guestName: "山田", createdById: creatorId, status: "reserved" },
 		]);
 	});
 
@@ -227,14 +256,170 @@ describe("createReservation（テスト用 DB）", () => {
 	});
 });
 
-describe("cancelReservation（テスト用 DB）", () => {
+describe("createGuestReservation（テスト用 DB）", () => {
 	const testUsers = useTestUsers();
-	const { insertUser, insertReservationOnNewSlot, isReservationExisting } =
-		testData(testUsers);
+	const {
+		insertDay,
+		insertUser,
+		insertReservation,
+		insertGuestReservation,
+		findReservationsBySlot,
+		findGuestReservationsBySlot,
+	} = testData(testUsers);
 
 	beforeEach(async () => {
 		await deleteSeminarDaysBetween(testUsers.db(), TEST_RANGE);
 	});
+
+	test("空いている開始前の presentation の枠に入れると、userId が無く、名前と入れた人の入った reserved の予約ができる", async () => {
+		const slotIds = await insertDay(DAY, { kinds: ["presentation"] });
+		const slotId = idAt(slotIds, 0);
+		const creatorId = await insertUser("森谷", null, "teacher");
+
+		const result = await createGuestReservation(testUsers.db(), {
+			slotId,
+			guestName: "山田",
+			createdById: creatorId,
+			now: BEFORE_START,
+		});
+
+		expect(result).toEqual({
+			ok: true,
+			reservation: { id: expect.any(String), slotId, status: "reserved" },
+		});
+		expect(await findGuestReservationsBySlot(slotId)).toEqual([
+			{ guestName: "山田", createdById: creatorId, status: "reserved" },
+		]);
+		expect(await findReservationsBySlot(slotId)).toEqual([
+			{ userId: null, status: "reserved" },
+		]);
+	});
+
+	test("学生の予約がある枠に入れると SLOT_TAKEN を返し、元の予約は変わらない", async () => {
+		const slotIds = await insertDay(DAY, { kinds: ["presentation"] });
+		const slotId = idAt(slotIds, 0);
+		const studentId = await insertUser("Shibata", "B3");
+		await insertReservation(slotId, studentId);
+
+		const result = await createGuestReservation(testUsers.db(), {
+			slotId,
+			guestName: "山田",
+			createdById: await insertUser("森谷", null, "teacher"),
+			now: BEFORE_START,
+		});
+
+		expect(result).toEqual({ ok: false, reason: "SLOT_TAKEN" });
+		expect(await findReservationsBySlot(slotId)).toEqual([
+			{ userId: studentId, status: "reserved" },
+		]);
+	});
+
+	test("ゲストの予約がある枠に入れると SLOT_TAKEN を返し、元のゲストの予約は変わらない", async () => {
+		const slotIds = await insertDay(DAY, { kinds: ["presentation"] });
+		const slotId = idAt(slotIds, 0);
+		const creatorId = await insertUser("森谷", null, "teacher");
+		await insertGuestReservation(slotId, "山田", creatorId);
+
+		const result = await createGuestReservation(testUsers.db(), {
+			slotId,
+			guestName: "佐藤",
+			createdById: creatorId,
+			now: BEFORE_START,
+		});
+
+		expect(result).toEqual({ ok: false, reason: "SLOT_TAKEN" });
+		expect(await findGuestReservationsBySlot(slotId)).toEqual([
+			{ guestName: "山田", createdById: creatorId, status: "reserved" },
+		]);
+	});
+
+	test.each<SlotKind>(["break", "teacher_share", "unavailable"])(
+		"%s の枠は SLOT_NOT_RESERVABLE を返し、予約は作られない",
+		async (kind) => {
+			const slotIds = await insertDay(DAY, { kinds: [kind] });
+			const slotId = idAt(slotIds, 0);
+
+			const result = await createGuestReservation(testUsers.db(), {
+				slotId,
+				guestName: "山田",
+				createdById: await insertUser("森谷", null, "teacher"),
+				now: BEFORE_START,
+			});
+
+			expect(result).toEqual({ ok: false, reason: "SLOT_NOT_RESERVABLE" });
+			expect(await findReservationsBySlot(slotId)).toEqual([]);
+		},
+	);
+
+	test("休止日の枠は SLOT_NOT_RESERVABLE を返し、予約は作られない", async () => {
+		const slotIds = await insertDay(DAY, {
+			status: "closed",
+			closedReason: "大学祭",
+			kinds: ["presentation"],
+		});
+		const slotId = idAt(slotIds, 0);
+
+		const result = await createGuestReservation(testUsers.db(), {
+			slotId,
+			guestName: "山田",
+			createdById: await insertUser("森谷", null, "teacher"),
+			now: BEFORE_START,
+		});
+
+		expect(result).toEqual({ ok: false, reason: "SLOT_NOT_RESERVABLE" });
+		expect(await findReservationsBySlot(slotId)).toEqual([]);
+	});
+
+	// 今の予約と同じく、開始時刻ちょうど（日本時間 13:00）からは入れられない
+	test("開始時刻を過ぎた枠は SLOT_NOT_RESERVABLE を返し、予約は作られない", async () => {
+		const slotIds = await insertDay(DAY, { kinds: ["presentation"] });
+		const slotId = idAt(slotIds, 0);
+
+		const result = await createGuestReservation(testUsers.db(), {
+			slotId,
+			guestName: "山田",
+			createdById: await insertUser("森谷", null, "teacher"),
+			now: AT_START,
+		});
+
+		expect(result).toEqual({ ok: false, reason: "SLOT_NOT_RESERVABLE" });
+		expect(await findReservationsBySlot(slotId)).toEqual([]);
+	});
+
+	test("存在しない枠は SLOT_NOT_FOUND を返す", async () => {
+		const result = await createGuestReservation(testUsers.db(), {
+			slotId: "no-such-slot",
+			guestName: "山田",
+			createdById: await insertUser("森谷", null, "teacher"),
+			now: BEFORE_START,
+		});
+
+		expect(result).toEqual({ ok: false, reason: "SLOT_NOT_FOUND" });
+	});
+});
+
+describe("cancelReservation（テスト用 DB）", () => {
+	const testUsers = useTestUsers();
+	const {
+		insertDay,
+		insertUser,
+		insertGuestReservation,
+		insertReservationOnNewSlot,
+		isReservationExisting,
+	} = testData(testUsers);
+
+	beforeEach(async () => {
+		await deleteSeminarDaysBetween(testUsers.db(), TEST_RANGE);
+	});
+
+	// DAY に presentation の枠を1つ作り、別の teacher が入れたゲストの予約を入れる。予約の id を返す
+	async function insertGuestReservationOnNewSlot(
+		status: ReservationStatus = "reserved",
+	) {
+		const slotIds = await insertDay(DAY, { kinds: ["presentation"] });
+		const creatorId = await insertUser("入れた先生", null, "teacher");
+		return insertGuestReservation(idAt(slotIds, 0), "山田", creatorId, status);
+	}
 
 	test("本人は、開始前の reserved の予約を取り消せ、行が消える", async () => {
 		const ownerId = await insertUser("Shibata", "B3");
@@ -355,6 +540,72 @@ describe("cancelReservation（テスト用 DB）", () => {
 		},
 	);
 
+	describe("ゲストの予約", () => {
+		// ゲストの予約は入れた人に限らず取り消せる（作成した先生が不在でも、ほかの先生が直せるように）
+		test("teacher は、ほかの人が入れたゲストの開始前の予約を取り消せ、行が消える", async () => {
+			const reservationId = await insertGuestReservationOnNewSlot();
+			const teacherId = await insertUser("森谷", null, "teacher");
+
+			const result = await cancelReservation(testUsers.db(), {
+				reservationId,
+				actor: { id: teacherId, role: "teacher" },
+				now: BEFORE_START,
+			});
+
+			expect(result).toEqual({ ok: true });
+			expect(await isReservationExisting(reservationId)).toBe(false);
+		});
+
+		// ゲストの予約は発表回数に数えないため、消しても誰の記録も変わらない。来なかったゲストの予約をあとから消せるようにする
+		test.each([
+			["開始後の reserved", "reserved", NEXT_DAY],
+			["done", "done", NEXT_DAY],
+		] as const)(
+			"teacher は、ゲストの%sの予約も取り消せる",
+			async (_, status, now) => {
+				const reservationId = await insertGuestReservationOnNewSlot(status);
+				const teacherId = await insertUser("森谷", null, "teacher");
+
+				const result = await cancelReservation(testUsers.db(), {
+					reservationId,
+					actor: { id: teacherId, role: "teacher" },
+					now,
+				});
+
+				expect(result).toEqual({ ok: true });
+				expect(await isReservationExisting(reservationId)).toBe(false);
+			},
+		);
+
+		test("student は、ゲストの予約を取り消せず FORBIDDEN を返し、行は残る", async () => {
+			const reservationId = await insertGuestReservationOnNewSlot();
+			const studentId = await insertUser("Shibata", "B3");
+
+			const result = await cancelReservation(testUsers.db(), {
+				reservationId,
+				actor: { id: studentId, role: "student" },
+				now: BEFORE_START,
+			});
+
+			expect(result).toEqual({ ok: false, reason: "FORBIDDEN" });
+			expect(await isReservationExisting(reservationId)).toBe(true);
+		});
+
+		test("admin は、ゲストの予約を取り消せる", async () => {
+			const reservationId = await insertGuestReservationOnNewSlot();
+			const adminId = await insertUser("管理者", "M1", "admin");
+
+			const result = await cancelReservation(testUsers.db(), {
+				reservationId,
+				actor: { id: adminId, role: "admin" },
+				now: BEFORE_START,
+			});
+
+			expect(result).toEqual({ ok: true });
+			expect(await isReservationExisting(reservationId)).toBe(false);
+		});
+	});
+
 	test("存在しない予約は RESERVATION_NOT_FOUND を返す", async () => {
 		const result = await cancelReservation(testUsers.db(), {
 			reservationId: "no-such-reservation",
@@ -374,7 +625,8 @@ const CRON_NOW = new Date("2001-01-06T00:05:00+09:00");
 
 describe("markPastReservationsDone（テスト用 DB）", () => {
 	const testUsers = useTestUsers();
-	const { insertDay, insertUser, insertReservation } = testData(testUsers);
+	const { insertDay, insertUser, insertReservation, insertGuestReservation } =
+		testData(testUsers);
 
 	beforeEach(async () => {
 		await deleteSeminarDaysBetween(testUsers.db(), DONE_RANGE);
@@ -410,6 +662,22 @@ describe("markPastReservationsDone（テスト用 DB）", () => {
 
 		expect(count).toBe(1);
 		expect(await statusesOf(ids)).toEqual(["done", "reserved", "reserved"]);
+	});
+
+	// 状態の意味をゲストかどうかで分けない。発表回数は userId のある done だけを数えるため、ゲストの done は誰の回数にも入らない
+	test("開催日が今日より前のゲストの予約も done にする", async () => {
+		const slotIds = await insertDay("2001-01-05", { kinds: ["presentation"] });
+		const creatorId = await insertUser("森谷", null, "teacher");
+		const reservationId = await insertGuestReservation(
+			idAt(slotIds, 0),
+			"山田",
+			creatorId,
+		);
+
+		const count = await markPastReservationsDone(testUsers.db(), CRON_NOW);
+
+		expect(count).toBe(1);
+		expect(await statusesOf([reservationId])).toEqual(["done"]);
 	});
 
 	test("2回実行しても結果が同じで、2回目の件数は 0", async () => {

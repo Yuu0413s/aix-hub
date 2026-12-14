@@ -263,6 +263,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 		insertDayWithSlots,
 		insertUser,
 		insertReservation,
+		insertGuestReservation,
 		signInWithProfile,
 	} = testData(testUsers);
 	let currentTimeSpy: Mock<typeof clock.currentTime>;
@@ -366,6 +367,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					endTime: "13:30",
 					kind: "teacher_share",
 					isReservable: false,
+					isGuestReservable: false,
 					reservation: null,
 				},
 				{
@@ -375,6 +377,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					endTime: "13:50",
 					kind: "presentation",
 					isReservable: true,
+					isGuestReservable: false,
 					reservation: null,
 				},
 				{
@@ -384,6 +387,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					endTime: "14:00",
 					kind: "break",
 					isReservable: false,
+					isGuestReservable: false,
 					reservation: null,
 				},
 				{
@@ -393,6 +397,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					endTime: "15:20",
 					kind: "unavailable",
 					isReservable: false,
+					isGuestReservable: false,
 					reservation: null,
 				},
 			],
@@ -422,6 +427,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 		expect(body.slots.map((slot) => slot.reservation)).toEqual([
 			{
 				id: reservationId,
+				guestName: null,
 				displayName: "Shibata",
 				grade: "B3",
 				isCancelable: false,
@@ -441,6 +447,30 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 		expect(await res.json()).toMatchObject({
 			slots: [{ reservation: { displayName: "森谷", grade: null } }],
 		});
+	});
+
+	// 学年を出さないことを API で保証する（公開範囲の制御は API で行う）
+	test("ゲストの予約は guestName を返し、displayName と grade は null で返す", async () => {
+		const cookie = await signIn();
+		const slotIds = await insertDay("2032-03-05", { kinds: ["presentation"] });
+		const creatorId = await insertUser("森谷", null, "teacher");
+		const reservationId = await insertGuestReservation(
+			idAt(slotIds, 0),
+			"山田",
+			creatorId,
+		);
+
+		const slots = await fetchSlots("2032-03-05", cookie);
+
+		expect(slots.map((slot) => slot.reservation)).toEqual([
+			{
+				id: reservationId,
+				guestName: "山田",
+				displayName: null,
+				grade: null,
+				isCancelable: false,
+			},
+		]);
 	});
 
 	// 過去の日を開いても、誰が発表したかが分かるようにする
@@ -500,6 +530,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					kind: "presentation",
 					// 休止日は予約できない
 					isReservable: false,
+					isGuestReservable: false,
 					reservation: null,
 				},
 			],
@@ -533,7 +564,14 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 
 	type SlotBody = {
 		isReservable: boolean;
-		reservation: { isCancelable: boolean } | null;
+		isGuestReservable: boolean;
+		reservation: {
+			id: string;
+			guestName: string | null;
+			displayName: string | null;
+			grade: string | null;
+			isCancelable: boolean;
+		} | null;
 	};
 
 	async function fetchSlots(date: string, cookie: string) {
@@ -593,6 +631,68 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 		});
 	});
 
+	describe("isGuestReservable（ゲストを入れられるか）", () => {
+		test.each(["teacher", "admin"] as const)(
+			"%s には、空いている開始前の presentation の枠だけ true を返す",
+			async (role) => {
+				const { cookie } = await signInWithProfile(role);
+				const slotIds = await insertDay("2032-03-05", {
+					kinds: ["presentation", "presentation", "break", "teacher_share"],
+				});
+				const creatorId = await insertUser("森谷", null, "teacher");
+				await insertGuestReservation(idAt(slotIds, 0), "山田", creatorId);
+
+				const slots = await fetchSlots("2032-03-05", cookie);
+
+				// 予約済み・空き・休憩・先生からの共有
+				expect(slots.map((slot) => slot.isGuestReservable)).toEqual([
+					false,
+					true,
+					false,
+					false,
+				]);
+			},
+		);
+
+		test("student には、空いている枠も false を返す", async () => {
+			const cookie = await signIn();
+			await insertDay("2032-03-05", { kinds: ["presentation"] });
+
+			const slots = await fetchSlots("2032-03-05", cookie);
+
+			// 学生自身は予約できる枠であることを確かめてから見る（空振りで通らないように）
+			expect(slots.map((slot) => slot.isReservable)).toEqual([true]);
+			expect(slots.map((slot) => slot.isGuestReservable)).toEqual([false]);
+		});
+
+		test("teacher には、休止日・開始時刻を過ぎた枠で false を返す", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			await insertDay("2032-03-05", {
+				kinds: ["presentation"],
+				status: "closed",
+				closedReason: "大学祭",
+			});
+			await insertDay(PAST_DAY, { kinds: ["presentation"] });
+
+			const closedSlots = await fetchSlots("2032-03-05", cookie);
+			const pastSlots = await fetchSlots(PAST_DAY, cookie);
+
+			expect(closedSlots.map((slot) => slot.isGuestReservable)).toEqual([
+				false,
+			]);
+			expect(pastSlots.map((slot) => slot.isGuestReservable)).toEqual([false]);
+		});
+
+		test("プロフィール未登録の人には、空いている枠も false を返す", async () => {
+			const cookie = await signInAsNewUser(testUsers.uniqueEmail());
+			await insertDay("2032-03-05", { kinds: ["presentation"] });
+
+			const slots = await fetchSlots("2032-03-05", cookie);
+
+			expect(slots.map((slot) => slot.isGuestReservable)).toEqual([false]);
+		});
+	});
+
 	describe("isCancelable（取り消せるか）", () => {
 		test("本人の、開始前の reserved の予約は true、他人の予約は false を返す", async () => {
 			const { cookie, userId } = await signInWithProfile();
@@ -639,6 +739,54 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 			]);
 		});
 
+		// student の条件は userId で比べるため、userId の無いゲストの予約で null にならず false になることも確かめる
+		test("ゲストの予約は、teacher と admin には true、student には false を返す", async () => {
+			const slotIds = await insertDay("2032-03-05", {
+				kinds: ["presentation"],
+			});
+			const creatorId = await insertUser("森谷", null, "teacher");
+			await insertGuestReservation(idAt(slotIds, 0), "山田", creatorId);
+			const teacher = await signInWithProfile("teacher");
+			const admin = await signInWithProfile("admin");
+			const student = await signInWithProfile("student");
+
+			const teacherSlots = await fetchSlots("2032-03-05", teacher.cookie);
+			const adminSlots = await fetchSlots("2032-03-05", admin.cookie);
+			const studentSlots = await fetchSlots("2032-03-05", student.cookie);
+
+			expect(
+				teacherSlots.map((slot) => slot.reservation?.isCancelable),
+			).toEqual([true]);
+			expect(adminSlots.map((slot) => slot.reservation?.isCancelable)).toEqual([
+				true,
+			]);
+			expect(
+				studentSlots.map((slot) => slot.reservation?.isCancelable),
+			).toEqual([false]);
+		});
+
+		test("teacher には、開始後・done のゲストの予約も true、学生の予約は false を返す", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			const slotIds = await insertDay(PAST_DAY, {
+				kinds: ["presentation", "presentation", "presentation"],
+			});
+			const creatorId = await insertUser("森谷", null, "teacher");
+			await insertGuestReservation(idAt(slotIds, 0), "山田", creatorId);
+			await insertGuestReservation(idAt(slotIds, 1), "佐藤", creatorId, "done");
+			await insertReservation(
+				idAt(slotIds, 2),
+				await insertUser("Shibata", "B3"),
+			);
+
+			const slots = await fetchSlots(PAST_DAY, cookie);
+
+			expect(slots.map((slot) => slot.reservation?.isCancelable)).toEqual([
+				true,
+				true,
+				false,
+			]);
+		});
+
 		test("admin には、他人の予約も、done・開始後の予約も true を返す", async () => {
 			const { cookie } = await signInWithProfile("admin");
 			const futureSlotIds = await insertDay("2032-03-05", {
@@ -678,6 +826,7 @@ describe("GET /api/days/next（テスト用 DB）", () => {
 		insertDayWithSlots,
 		insertUser,
 		insertReservation,
+		insertGuestReservation,
 		signInWithProfile,
 	} = testData(testUsers);
 	let currentTimeSpy: Mock<typeof clock.currentTime>;
@@ -831,5 +980,24 @@ describe("GET /api/days/next（テスト用 DB）", () => {
 		const body = await fetchNextDay(cookie);
 
 		expect(body.slots.map((slot) => slot.isReservable)).toEqual([false]);
+	});
+
+	// teacher・admin のマイページの「今日の予約者」にゲストも出す
+	test("ゲストの予約も、名前を付けて予約者として返す", async () => {
+		const { cookie } = await signInWithProfile("teacher");
+		const slotIds = await insertDay(NEXT_TODAY, { kinds: ["presentation"] });
+		const creatorId = await insertUser("森谷", null, "teacher");
+		await insertGuestReservation(idAt(slotIds, 0), "山田", creatorId);
+
+		const body = await fetchNextDay(cookie);
+
+		expect(body).toMatchObject({
+			day: { date: NEXT_TODAY },
+			slots: [
+				{
+					reservation: { guestName: "山田", displayName: null, grade: null },
+				},
+			],
+		});
 	});
 });

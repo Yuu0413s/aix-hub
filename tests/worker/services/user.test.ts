@@ -157,3 +157,44 @@ describe("updateUserRole の操作者の確認（テスト用 DB）", () => {
 		expect(result).toEqual({ ok: false, reason: "FORBIDDEN" });
 	});
 });
+
+describe("updateUserRole で teacher にしたときの予約の削除（テスト用 DB）", () => {
+	const testUsers = useTestUsers();
+	const {
+		insertDay,
+		insertUser,
+		insertReservation,
+		insertGuestReservation,
+		isReservationExisting,
+	} = testData(testUsers);
+
+	beforeEach(async () => {
+		await deleteSeminarDaysBetween(testUsers.db(), TEST_RANGE);
+	});
+
+	// 消すのは teacher にした本人の予約だけ。取消の条件（teacher はゲストの予約を取り消せる）を使うと、全員分のゲストの予約が消える
+	test("teacher にすると本人の開始前の予約は消え、同じ日のゲストの開始前の予約は残る", async () => {
+		const actorId = await insertUser("管理者", "M1", "admin");
+		const userId = await insertUser("Shibata", "B3");
+		const slotIds = await insertDay(DAY, {
+			kinds: ["presentation", "presentation"],
+		});
+		const ownReservationId = await insertReservation(idAt(slotIds, 0), userId);
+		const guestReservationId = await insertGuestReservation(
+			idAt(slotIds, 1),
+			"山田",
+			actorId,
+		);
+
+		const result = await updateUserRole(testUsers.db(), {
+			actorId,
+			userId,
+			role: "teacher",
+			now: NOW,
+		});
+
+		expect(result).toMatchObject({ ok: true, deletedReservationCount: 1 });
+		expect(await isReservationExisting(ownReservationId)).toBe(false);
+		expect(await isReservationExisting(guestReservationId)).toBe(true);
+	});
+});

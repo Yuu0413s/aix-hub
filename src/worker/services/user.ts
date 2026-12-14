@@ -14,7 +14,7 @@ import type { Grade } from "../../shared/grade";
 import type { UserRole } from "../../shared/user-role";
 import type { Db } from "../db/client";
 import { reservations, users } from "../db/schema";
-import { isReservationCancelableBy } from "./reservation";
+import { isReservationUpcoming } from "./reservation";
 
 const adminUserColumns = {
 	id: users.id,
@@ -162,8 +162,10 @@ export async function updateUserRole(
 				.delete(reservations)
 				.where(
 					and(
-						// 消すのは本人が取り消せる予約（開始前で「済」でないもの）。発表した記録と発表回数は残す
-						isReservationCancelableBy({ id: userId, role }, now),
+						// 消すのは本人の開始前で「済」でない予約。発表した記録と発表回数は残す。
+						// isReservationCancelableBy に teacher を渡すと「ゲストの予約すべて」の条件になるため、役割によらない条件を使う
+						eq(reservations.userId, userId),
+						isReservationUpcoming(now),
 						exists(
 							db.select({ id: users.id }).from(users).where(isChangeableUser),
 						),

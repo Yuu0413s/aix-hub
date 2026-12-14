@@ -20,6 +20,7 @@ import { reservations, seminarDays, slots, users } from "../db/schema";
 import {
 	type AuthEnv,
 	type AuthUser,
+	isGuestReserver,
 	isReserver,
 	requireAuth,
 } from "../middleware/auth";
@@ -129,6 +130,8 @@ async function findDayWithSlots(
 ) {
 	// 予約の API（routes/reservations.ts）と同じく、teacher とプロフィール未登録の人は予約できない
 	const isUserAllowedToReserve = isReserver(user);
+	// ゲストの予約の API と同じく、teacher / admin でプロフィール登録済みの人だけがゲストを入れられる
+	const isUserAllowedToReserveGuest = isGuestReserver(user);
 
 	// 開催日と枠を batch で1回で送る（neon-http は問い合わせ1つごとに通信が1往復かかるため）。
 	// 分離レベルは既定（READ COMMITTED）のままなので、2つの SELECT が同じ時点を見る保証はない。
@@ -152,6 +155,8 @@ async function findDayWithSlots(
 				// 予約できるか・取り消せるかの条件は、予約・取消の API と同じもの（services/reservation.ts）を使う
 				isSlotAccepting: sql<boolean>`${isSlotAcceptingReservation(now)}`,
 				reservationId: reservations.id,
+				guestName: reservations.guestName,
+				// ゲストの予約は userId が無く、下の users との結合が当たらないため、表示名・学年は NULL になる（学年を出さない）
 				displayName: users.displayName,
 				grade: users.grade,
 				// 予約の無い枠では NULL になるが、その枠では使わない
@@ -178,27 +183,30 @@ async function findDayWithSlots(
 			// GET / と同じく、休止を取り消したあとに古い理由が残っていても出さない
 			closedReason: day.status === "closed" ? day.closedReason : null,
 		},
-		slots: slotRows.map((row) => ({
-			id: row.id,
-			period: row.period,
-			// DB の time は 13:30:00 で返るため、時間割（schedule-template.ts）と同じ HH:MM にそろえる
-			startTime: row.startTime.slice(0, 5),
-			endTime: row.endTime.slice(0, 5),
-			kind: row.kind,
-			isReservable:
-				isUserAllowedToReserve &&
-				row.isSlotAccepting &&
-				row.reservationId === null,
-			// 予約があるかは予約の id で判定する（表示名は users の列が NULL を許すため、予約の有無の判定に使わない）
-			reservation:
-				row.reservationId === null
-					? null
-					: {
-							id: row.reservationId,
-							displayName: row.displayName,
-							grade: row.grade,
-							isCancelable: row.isCancelable,
-						},
-		})),
+		slots: slotRows.map((row) => {
+			// 予約を受け付けている枠で、まだ誰も予約していないか（自分の予約とゲストの予約の両方の前提）
+			const isSlotVacant = row.isSlotAccepting && row.reservationId === null;
+			return {
+				id: row.id,
+				period: row.period,
+				// DB の time は 13:30:00 で返るため、時間割（schedule-template.ts）と同じ HH:MM にそろえる
+				startTime: row.startTime.slice(0, 5),
+				endTime: row.endTime.slice(0, 5),
+				kind: row.kind,
+				isReservable: isUserAllowedToReserve && isSlotVacant,
+				isGuestReservable: isUserAllowedToReserveGuest && isSlotVacant,
+				// 予約があるかは予約の id で判定する（表示名は users の列が NULL を許すため、予約の有無の判定に使わない）
+				reservation:
+					row.reservationId === null
+						? null
+						: {
+								id: row.reservationId,
+								guestName: row.guestName,
+								displayName: row.displayName,
+								grade: row.grade,
+								isCancelable: row.isCancelable,
+							},
+			};
+		}),
 	};
 }

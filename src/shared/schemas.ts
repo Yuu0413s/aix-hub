@@ -17,21 +17,30 @@ import { CONFERENCE_LIST_STATUSES } from "./conference-list-status";
 import { isDate, isFriday, MONTH_PATTERN, TIME_PATTERN } from "./date";
 import { GRADE_PROMOTION_PATHS, GRADES } from "./grade";
 import { PARTICIPATION_STATUSES } from "./participation-status";
-import { countCharacters, DISPLAY_NAME_MAX_LENGTH } from "./profile";
+import {
+	countCharacters,
+	DISPLAY_NAME_MAX_LENGTH,
+	GUEST_NAME_MAX_LENGTH,
+} from "./profile";
 import { SLOT_KINDS } from "./schedule-template";
 import { CLOSED_REASON_MAX_LENGTH } from "./seminar-day";
 import { PRINTABLE_MULTI_LINE, PRINTABLE_SINGLE_LINE } from "./text";
 import { USER_ROLES } from "./user-role";
 
-// 予約者名として全員に表示されるため、見えない文字・書式文字などは受け付けない（PRINTABLE_SINGLE_LINE。拒否する文字は shared/text.ts）。
+// 予約者名として全員に表示される名前（表示名・ゲストの名前）。見えない文字・書式文字などは受け付けない（PRINTABLE_SINGLE_LINE。拒否する文字は shared/text.ts）。
 // そのあと、空白だけの名前は空とみなすため、前後の空白を取り除いてから長さを確かめる。
+// 表示名とゲストの名前は日別の表の同じセルに出るため、手順を共有し、上限だけを分けて持つ（ゲストだけ上限を変えるときに表示名を巻き込まないため）。
 // 休止理由（closedReason）も、カレンダーに1行で全員に表示されるため同じ文字を拒否する
-const displayName = z
-	.string()
-	.regex(PRINTABLE_SINGLE_LINE)
-	.trim()
-	.min(1)
-	.refine((value) => countCharacters(value) <= DISPLAY_NAME_MAX_LENGTH);
+function printableName(maxLength: number) {
+	return z
+		.string()
+		.regex(PRINTABLE_SINGLE_LINE)
+		.trim()
+		.min(1)
+		.refine((value) => countCharacters(value) <= maxLength);
+}
+
+const displayName = printableName(DISPLAY_NAME_MAX_LENGTH);
 
 // 学年を持たない人（先生）は grade: null を明示して送る。キーの省略を許すと、送り忘れと「学年なし」を区別できないため。
 // 学年が要るかは役割で決まるため、ここでは確かめず routes/me.ts で確かめる
@@ -55,6 +64,12 @@ const id = z.string().regex(/^[A-Za-z0-9]{32}$/);
 export const slotParamSchema = z.object({ slotId: id });
 
 export const reservationParamSchema = z.object({ id });
+
+// ゲストの代理予約。ゲストの名前は表示名と同じ手順で確かめる（上の printableName の説明）。
+// 余分なキー（userId など）は、黙って無視せず検証エラーにする（ほかの人として入れられると誤解させないため）
+export const guestReservationInputSchema = z.strictObject({
+	guestName: printableName(GUEST_NAME_MAX_LENGTH),
+});
 
 // 学年は自分では変えられない。grade などが含まれていたら、黙って無視せず検証エラーにする（変わったと誤解させないため）
 export const updateProfileSchema = z.strictObject({
