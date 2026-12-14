@@ -59,6 +59,8 @@ export function GuestReservationDialog({
 	return (
 		<dialog
 			ref={dialogRef}
+			// 開いたときに、スクリーンリーダーが何のダイアログか（どの枠か）を読み上げるようにする
+			aria-labelledby="guestReservationDialogTitle"
 			// Esc で閉じたときも、親の状態（どの枠のダイアログか）を消す（ConfirmDialog と同じ）
 			onClose={onClose}
 			// 送信中に閉じさせない理由は ConfirmDialog と同じ（結果が出る前に消えると、入ったのか分からなくなる）
@@ -83,7 +85,7 @@ export function GuestReservationDialog({
 						}
 					}}
 				>
-					<p className="text-sm">
+					<p id="guestReservationDialogTitle" className="text-sm">
 						{slot.startTime}〜{slot.endTime} にゲストを入れます
 					</p>
 					<label htmlFor="guestName" className="mt-3 block text-sm font-bold">

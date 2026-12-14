@@ -40,6 +40,8 @@ export function ReserveChoiceDialog({
 	return (
 		<dialog
 			ref={dialogRef}
+			// 開いたときに、スクリーンリーダーが何のダイアログか（どの枠か）を読み上げるようにする
+			aria-labelledby="reserveChoiceDialogTitle"
 			// close イベントは、閉じたあとに遅れて届く。選ぶダイアログから次のダイアログに移ったときに、移った先の状態（親の pendingAction）を
 			// 消さないよう、まだ開いているはずのとき（Esc などで利用者が閉じたとき）だけ親に知らせる。
 			// ConfirmDialog と GuestReservationDialog は、閉じたあとに別のダイアログへ移ることが無いため、この確認をしていない
@@ -52,7 +54,7 @@ export function ReserveChoiceDialog({
 		>
 			{slot && (
 				<>
-					<p className="text-sm">
+					<p id="reserveChoiceDialogTitle" className="text-sm">
 						{slot.startTime}〜{slot.endTime} の枠
 					</p>
 					{/* 2つは同じ重さの選択肢なので、どちらも塗らない。375px で3つのボタンが1行に入らないため縦に並べる */}
