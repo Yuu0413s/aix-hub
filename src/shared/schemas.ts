@@ -15,6 +15,10 @@ import {
 } from "./conference";
 import { CONFERENCE_LIST_STATUSES } from "./conference-list-status";
 import { isDate, isFriday, MONTH_PATTERN, TIME_PATTERN } from "./date";
+import {
+	DAY_EVENT_MEMO_MAX_LENGTH,
+	DAY_EVENT_TITLE_MAX_LENGTH,
+} from "./day-event";
 import { GRADE_PROMOTION_PATHS, GRADES } from "./grade";
 import { PARTICIPATION_STATUSES } from "./participation-status";
 import {
@@ -189,6 +193,49 @@ export const slotInputSchema = z
 	.refine(({ startTime, endTime }) => startTime < endTime);
 
 export const adminUserParamSchema = z.object({ id });
+
+// 日別の表の予定（Issue #59）。タイトルは表のセルに1行で全員に出るため、表示名・学会名と同じ文字を拒否する。
+// メモは全体連絡の本文・学会のメモと同じく、改行とタブだけを許す。空欄のメモは学会の任意項目と同じく null にする
+const dayEventValues = {
+	startTime: slotTime,
+	endTime: slotTime,
+	title: z
+		.string()
+		.regex(PRINTABLE_SINGLE_LINE)
+		.trim()
+		.min(1)
+		.refine((value) => countCharacters(value) <= DAY_EVENT_TITLE_MAX_LENGTH),
+	memo: z
+		.string()
+		.regex(PRINTABLE_MULTI_LINE)
+		.trim()
+		.refine((value) => countCharacters(value) <= DAY_EVENT_MEMO_MAX_LENGTH)
+		.transform(emptyToNull),
+};
+
+// HH:MM は文字列のままで時刻の順に比べられる。DB の CHECK 制約（worker/db/schema.ts）と同じ条件
+function isTimeRangeOrdered({
+	startTime,
+	endTime,
+}: {
+	startTime: string;
+	endTime: string;
+}) {
+	return startTime < endTime;
+}
+
+// 予定は開催日の行に紐づけるため、日付は開催日の行を探すのに使う（行が無い日・休止日・過去の日は services/day-event.ts で断る）
+export const dayEventCreateInputSchema = z
+	.strictObject({ date: z.string().refine(isDate), ...dayEventValues })
+	.refine(isTimeRangeOrdered);
+
+// 編集で日付は変えられない（変えた先の日の行・休止・過去を確かめ直す処理が増えるため。2026-12-14, Issue #59 で決定）。
+// date を送っても、黙って無視せず検証エラーにする（変わったと誤解させないため）
+export const dayEventUpdateInputSchema = z
+	.strictObject(dayEventValues)
+	.refine(isTimeRangeOrdered);
+
+export const dayEventParamSchema = z.object({ id });
 
 // 変えられるのは役割と、学年の無い人を student にするときの学年。ほかの余計なキーは、黙って無視せず検証エラーにする（変わったと誤解させないため）。
 // 学年が要るかは今の学年で決まるためここでは確かめず、services/user.ts の updateUserRole で確かめる

@@ -6,6 +6,7 @@ import {
 	conferenceParticipants,
 	conferenceSeries,
 	conferences,
+	dayEvents,
 	reservations,
 	seminarDays,
 	slots,
@@ -85,7 +86,7 @@ export async function setUpTestDb(databaseUrl = getTestDatabaseUrl()) {
 
 // テスト用 DB は共有されているため、ほかのデータを消さないよう、range（両端を含む）の開催日だけを片付ける。
 // CI はテストファイルを並列に動かすため、range はファイルごとにほかのファイルと重ならない年にする（docs/conventions/testing.md）。
-// 外部キーは RESTRICT のため、参照している側（連絡 → 開催日、予約 → 枠）から先に消す。参照するテーブルが増えたらここに足す。
+// 外部キーは RESTRICT のため、参照している側（連絡 → 開催日、予約 → 枠、予定 → 開催日）から先に消す。参照するテーブルが増えたらここに足す。
 // テストの時間はほぼ Neon との往復待ちのため、batch で1回の往復にまとめる（batch は並べた順に実行する）
 export async function deleteSeminarDaysBetween(
 	db: Db,
@@ -103,6 +104,7 @@ export async function deleteSeminarDaysBetween(
 		// 連絡は開催日の行に紐づかないため、日付の範囲で消す（開催日の行が無い日の連絡も消す）
 		db.delete(announcements).where(between(announcements.date, ...range)),
 		db.delete(reservations).where(inArray(reservations.slotId, daySlots)),
+		db.delete(dayEvents).where(inArray(dayEvents.seminarDayId, days)),
 		db.delete(slots).where(inArray(slots.seminarDayId, days)),
 		db.delete(seminarDays).where(between(seminarDays.date, ...range)),
 	]);

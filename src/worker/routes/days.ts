@@ -16,14 +16,25 @@ import { addMonths, tokyoDate } from "../../shared/date";
 import { dayParamSchema, monthDaysQuerySchema } from "../../shared/schemas";
 import { currentTime } from "../clock";
 import { createDb, type Db } from "../db/client";
-import { reservations, seminarDays, slots, users } from "../db/schema";
+import {
+	dayEvents,
+	reservations,
+	seminarDays,
+	slots,
+	users,
+} from "../db/schema";
 import {
 	type AuthEnv,
 	type AuthUser,
+	isDayEventWriter,
 	isGuestReserver,
 	isReserver,
 	requireAuth,
 } from "../middleware/auth";
+import {
+	isDayEventDayEditable,
+	isDayEventDeletableBy,
+} from "../services/day-event";
 import {
 	isReservationCancelableBy,
 	isSlotAcceptingReservation,
@@ -101,7 +112,12 @@ export const daysRoutes = new Hono<AuthEnv>()
 			user: c.get("user"),
 			now,
 		});
-		return c.json({ day: found?.day ?? null, slots: found?.slots ?? [] });
+		// 応答をここで組み立てているため、findDayWithSlots の戻り値に項目を足したらここにも足す（/:date と形をそろえるため）
+		return c.json({
+			day: found?.day ?? null,
+			slots: found?.slots ?? [],
+			events: found?.events ?? [],
+		});
 	})
 	.get("/:date", validateParam(dayParamSchema), async (c) => {
 		const { date } = c.req.valid("param");
@@ -122,7 +138,7 @@ export const daysRoutes = new Hono<AuthEnv>()
 		return c.json(found);
 	});
 
-// isTargetDay の条件に合う開催日と、その枠・予約者を取る。開催日が無ければ null を返す。
+// isTargetDay の条件に合う開催日と、その枠・予約者・予定を取る。開催日が無ければ null を返す。
 // GET /:date と GET /next で、返す形と、予約できるか・取り消せるかの条件を食い違わせないため、1か所にまとめる
 async function findDayWithSlots(
 	db: Db,
@@ -132,11 +148,14 @@ async function findDayWithSlots(
 	const isUserAllowedToReserve = isReserver(user);
 	// ゲストの予約の API と同じく、teacher / admin でプロフィール登録済みの人だけがゲストを入れられる
 	const isUserAllowedToReserveGuest = isGuestReserver(user);
+	// 予定の作成の API と同じく、teacher / admin でプロフィール登録済みの人だけが予定を入れられる
+	const isUserAllowedToCreateEvent = isDayEventWriter(user);
+	const today = tokyoDate(now);
 
-	// 開催日と枠を batch で1回で送る（neon-http は問い合わせ1つごとに通信が1往復かかるため）。
-	// 分離レベルは既定（READ COMMITTED）のままなので、2つの SELECT が同じ時点を見る保証はない。
+	// 開催日・枠・予定を batch で1回で送る（neon-http は問い合わせ1つごとに通信が1往復かかるため）。
+	// 分離レベルは既定（READ COMMITTED）のままなので、3つの SELECT が同じ時点を見る保証はない。
 	// 表示するだけの API で、ずれても次の取得で正しい表に戻るため許容する
-	const [days, slotRows] = await db.batch([
+	const [days, slotRows, eventRows] = await db.batch([
 		db
 			.select({
 				date: seminarDays.date,
@@ -169,6 +188,27 @@ async function findDayWithSlots(
 			.leftJoin(users, eq(users.id, reservations.userId))
 			.where(isTargetDay)
 			.orderBy(asc(slots.startTime)),
+		// 休講日の予定も返す（休止しても予定は残し、再開すれば元のとおり出す。2026-12-14, Issue #59 で決定）。
+		// 枠と予定の重なりは API では計算せず、画面が shared/day-event.ts で決める
+		db
+			.select({
+				id: dayEvents.id,
+				startTime: dayEvents.startTime,
+				endTime: dayEvents.endTime,
+				title: dayEvents.title,
+				memo: dayEvents.memo,
+				// 編集・削除できるかの条件は、編集・削除の API と同じもの（services/day-event.ts）を使う
+				isDeletable: sql<boolean>`${isDayEventDeletableBy(user)}`,
+				isDayEditable: sql<boolean>`${isDayEventDayEditable(today)}`,
+			})
+			.from(dayEvents)
+			.innerJoin(seminarDays, eq(seminarDays.id, dayEvents.seminarDayId))
+			.where(isTargetDay)
+			.orderBy(
+				asc(dayEvents.startTime),
+				asc(dayEvents.endTime),
+				asc(dayEvents.createdAt),
+			),
 	]);
 
 	const day = days[0];
@@ -182,6 +222,11 @@ async function findDayWithSlots(
 			status: day.status,
 			// GET / と同じく、休止を取り消したあとに古い理由が残っていても出さない
 			closedReason: day.status === "closed" ? day.closedReason : null,
+			// 予定を入れられる日（今日以降で休止でない）は、作成の API（services/day-event.ts の createDayEvent）と同じ条件
+			isEventCreatable:
+				isUserAllowedToCreateEvent &&
+				day.status === "open" &&
+				day.date >= today,
 		},
 		slots: slotRows.map((row) => {
 			// 予約を受け付けている枠で、まだ誰も予約していないか（自分の予約とゲストの予約の両方の前提）
@@ -208,5 +253,15 @@ async function findDayWithSlots(
 							},
 			};
 		}),
+		events: eventRows.map((row) => ({
+			id: row.id,
+			startTime: row.startTime.slice(0, 5),
+			endTime: row.endTime.slice(0, 5),
+			title: row.title,
+			memo: row.memo,
+			// 編集できるのは、削除できる人が、今日以降の開催中の日の予定を直すとき（編集の API の UPDATE と同じ条件）
+			isEditable: row.isDeletable && row.isDayEditable,
+			isDeletable: row.isDeletable,
+		})),
 	};
 }

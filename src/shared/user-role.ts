@@ -16,6 +16,13 @@ export const GUEST_RESERVER_ROLES = [
 	"admin",
 ] as const satisfies readonly UserRole[];
 
+// 日別の表に予定（会議など）を入れられる役割（Issue #59）。今は GUEST_RESERVER_ROLES と同じ役割だが意味が別のため分ける
+// （ゲストの予約の役割を変えたときに、予定まで変わらないようにするため。RESERVER_ROLES と GUEST_RESERVER_ROLES を分けているのと同じ理由）
+export const DAY_EVENT_WRITER_ROLES = [
+	"teacher",
+	"admin",
+] as const satisfies readonly UserRole[];
+
 export const USER_ROLE_LABELS = {
 	student: "学生",
 	teacher: "先生",

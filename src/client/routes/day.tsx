@@ -3,8 +3,16 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { API_ERROR_CODES } from "../../shared/api-errors";
 import { isDate, isMonth } from "../../shared/date";
+import { buildEventCells } from "../../shared/day-event";
+import { Button } from "../components/button";
 import { TEXT_LINK_CLASS } from "../components/class-names";
 import { ConfirmDialog } from "../components/confirm-dialog";
+import { DayEventForm } from "../components/day-event-form";
+import {
+	type DayEvent,
+	type DayEventHandlers,
+	DayEventItem,
+} from "../components/day-event-item";
 import {
 	type DaySlot,
 	DaySlotTable,
@@ -19,6 +27,7 @@ import {
 	isGuestNameRejected,
 } from "../lib/action-error";
 import { ApiError, api, isClientError, readErrorCode } from "../lib/api";
+import { dayEventErrorMessage } from "../lib/day-event-error";
 import { dayQueryOptions } from "../lib/day-query";
 import { formatDate } from "../lib/format-date";
 
@@ -40,6 +49,9 @@ type PendingAction =
 type ActionInput =
 	| ConfirmAction
 	| { kind: "guest"; slot: DaySlot; guestName: string };
+
+// 開いている予定の入力欄。同時に開くのは1つだけ（全体連絡の入力欄と同じ）
+type EventEditing = { kind: "new" } | { kind: "edit"; event: DayEvent } | null;
 
 function isConfirmAction(
 	action: PendingAction | null,
@@ -152,6 +164,61 @@ export function DayPage() {
 		setPendingAction(null);
 	}
 
+	const [eventEditing, setEventEditing] = useState<EventEditing>(null);
+	// 削除のダイアログで確かめている予定。押したときの予定を持つ
+	// （ダイアログを開いている間に表が取り直されても、確かめた予定とは別の予定を消さないため。全体連絡の削除と同じ）
+	const [pendingEventDelete, setPendingEventDelete] = useState<DayEvent | null>(
+		null,
+	);
+	const deleteEventMutation = useMutation({
+		mutationFn: async (event: DayEvent) => {
+			const res = await api.api["day-events"][":id"].$delete({
+				param: { id: event.id },
+			});
+			if (!res.ok) {
+				throw new ApiError(
+					res.status,
+					`送信できませんでした: ${res.status}`,
+					await readErrorCode(res),
+				);
+			}
+		},
+		// 表を取り直し終えてからダイアログを閉じる。先に閉じると、取り直すまでの間、消した予定の「削除」が押せてしまうため。
+		// 閉じるのは、消した予定のダイアログだけにする（送信中にブラウザがダイアログを閉じたあと、別の予定のダイアログを開いていることがあるため。
+		// 全体連絡の削除と同じ）
+		onSuccess: async (_, deleted) => {
+			await refetchDay();
+			setPendingEventDelete((current) =>
+				current?.id === deleted.id ? null : current,
+			);
+		},
+		// 失敗したときも取り直す（別の画面で削除済みだったときに、古い表を見せ続けないため）
+		onError: () => refetchDay(),
+	});
+
+	// 予定は予約の数・マイページの予約一覧に関わらないため、その日の表だけを取り直す
+	function refetchDay() {
+		return queryClient.invalidateQueries({ queryKey: ["day", date] });
+	}
+
+	function openEventDeleteDialog(event: DayEvent) {
+		// 前のダイアログの失敗の文言を残さない
+		deleteEventMutation.reset();
+		setPendingEventDelete(event);
+	}
+
+	// 表のセルと「枠の外の予定」の両方の予定に渡す
+	const eventHandlers: DayEventHandlers = {
+		isActionDisabled: eventEditing !== null,
+		editingId: eventEditing?.kind === "edit" ? eventEditing.event.id : null,
+		onEdit: (event) => setEventEditing({ kind: "edit", event }),
+		onDelete: openEventDeleteDialog,
+	};
+	// 表の行（枠）に重ならない予定。表には出ないため、表の上にまとめて出す（枠の時刻を変えたあとや枠の無い日に、予定が見えなくならないように）
+	const outsideEvents = data
+		? buildEventCells(data.slots, data.events).outsideEvents
+		: [];
+
 	// 表の画面なので、PC ではほかの画面より広げる（Issue #37）
 	return (
 		<main className="mx-auto max-w-3xl p-4">
@@ -190,6 +257,19 @@ export function DayPage() {
 			    開催日が消えて 404 になったときに、古い表（予約者名つき）を今の状態として見せないため */}
 			{data && !dayQuery.isError && (
 				<>
+					{/* 押せるかは API が返す isEventCreatable で決める（予約のボタンと同じく、画面で条件を書き直さない） */}
+					{data.day.isEventCreatable && eventEditing === null && (
+						<div className="mt-2 flex justify-end">
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								onClick={() => setEventEditing({ kind: "new" })}
+							>
+								予定を入れる
+							</Button>
+						</div>
+					)}
 					{data.day.status === "closed" && (
 						<p
 							role="status"
@@ -201,10 +281,42 @@ export function DayPage() {
 								: "（理由は登録されていません）"}
 						</p>
 					)}
+					{eventEditing && (
+						<div className="mt-4">
+							<DayEventForm
+								// 入力欄が開いている間は予定の「編集」を押せないため、ふだんは開いたまま別の予定に切り替わらない。
+								// 念のため、予定が変わったら入力欄の中身を作り直す（前の予定の入力が残らないように）
+								key={
+									eventEditing.kind === "edit" ? eventEditing.event.id : "new"
+								}
+								date={date}
+								slots={data.slots}
+								event={eventEditing.kind === "edit" ? eventEditing.event : null}
+								onDone={() => setEventEditing(null)}
+								onCancel={() => setEventEditing(null)}
+							/>
+						</div>
+					)}
+					{outsideEvents.length > 0 && (
+						<section className="mt-4">
+							<h2 className="text-sm font-bold">枠の外の予定</h2>
+							<div className="mt-2 divide-y divide-line border-y border-line">
+								{outsideEvents.map((event) => (
+									<DayEventItem
+										key={event.id}
+										event={event}
+										{...eventHandlers}
+									/>
+								))}
+							</div>
+						</section>
+					)}
 					<div className="mt-4">
 						{data.slots.length > 0 ? (
 							<DaySlotTable
 								slots={data.slots}
+								events={data.events}
+								eventHandlers={eventHandlers}
 								isClosed={data.day.status === "closed"}
 								onReserve={openReserveDialog}
 								onCancel={(slot, reservation) =>
@@ -267,6 +379,28 @@ export function DayPage() {
 					}
 				}}
 				onClose={closeDialog}
+			/>
+			<ConfirmDialog
+				isOpen={pendingEventDelete !== null}
+				message={
+					pendingEventDelete
+						? `${pendingEventDelete.startTime}〜${pendingEventDelete.endTime} の予定「${pendingEventDelete.title}」を削除しますか？`
+						: ""
+				}
+				isPending={deleteEventMutation.isPending}
+				errorMessage={
+					deleteEventMutation.isError
+						? dayEventErrorMessage(deleteEventMutation.error)
+						: null
+				}
+				isResendable={!isClientError(deleteEventMutation.error)}
+				confirmVariant="danger"
+				onConfirm={() => {
+					if (pendingEventDelete) {
+						deleteEventMutation.mutate(pendingEventDelete);
+					}
+				}}
+				onClose={() => setPendingEventDelete(null)}
 			/>
 		</main>
 	);

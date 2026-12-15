@@ -228,6 +228,41 @@ export const announcements = pgTable(
 	],
 );
 
+// 日別の表の予定（会議など。Issue #59）。開催日の時間帯に入れ、重なる枠の横に全員に出す。
+// 全体連絡と違い、日付ではなく開催日の行に紐づける。行の無い日の予定を入れられないことを外部キーで DB に守らせるため
+// （全体連絡が日付で持つのは何か月も先の行事を書くためで、予定は Cron が作る4週分の先までしか入れない）。
+// 同じ日の予定どうしの時間帯の重なりは許す（防ぐには EXCLUDE 制約と btree_gist が要り、Drizzle のスキーマで書けないため。2026-12-14, Issue #59 で決定）
+export const dayEvents = pgTable(
+	"dayEvents",
+	{
+		id: text().primaryKey(),
+		seminarDayId: text()
+			.notNull()
+			.references(() => seminarDays.id, { onDelete: "restrict" }),
+		startTime: time().notNull(),
+		endTime: time().notNull(),
+		title: text().notNull(),
+		// 空欄は NULL（学会の任意項目と同じ。shared/schemas.ts の emptyToNull）
+		memo: text(),
+		authorId: text()
+			.notNull()
+			.references(() => users.id, { onDelete: "restrict" }),
+		createdAt: timestamptz().notNull().defaultNow(),
+		updatedAt: timestamptz()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	// API の入力の検証（shared/schemas.ts）を通らない書き込みでも、開始と終了が逆の行を残さないため（slots と同じ）。
+	// 逆の行はどの枠にも重ならず、日別の表の「枠の外の予定」に出続けてしまう
+	(table) => [
+		check(
+			"dayEvents_startTime_endTime_check",
+			sql`${table.startTime} < ${table.endTime}`,
+		),
+	],
+);
+
 // 同じ年度に学年更新を2回させない UNIQUE 制約の名前。
 // 学年更新（services/grade-promotion.ts）が、この制約の違反を「実行済み」と見分けるために名前を使う（SLOTS_START_TIME_UNIQUE と同じ理由で明示する）
 export const GRADE_PROMOTIONS_ACADEMIC_YEAR_UNIQUE =

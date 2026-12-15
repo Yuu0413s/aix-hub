@@ -9,6 +9,7 @@ import { handleError } from "./error-handler";
 import { adminRoutes } from "./routes/admin";
 import { announcementRoutes } from "./routes/announcements";
 import { conferenceRoutes, conferenceSeriesRoutes } from "./routes/conferences";
+import { dayEventRoutes } from "./routes/day-events";
 import { daysRoutes } from "./routes/days";
 import { meRoutes } from "./routes/me";
 import { reservationRoutes } from "./routes/reservations";
@@ -46,6 +47,7 @@ const routes = app
 	.route("/days", daysRoutes)
 	.route("/", reservationRoutes)
 	.route("/announcements", announcementRoutes)
+	.route("/day-events", dayEventRoutes)
 	.route("/conferences", conferenceRoutes)
 	.route("/conference-series", conferenceSeriesRoutes)
 	.route("/stats", statsRoutes)
