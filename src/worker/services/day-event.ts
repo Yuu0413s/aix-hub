@@ -132,7 +132,9 @@ export async function updateDayEvent(
 ): Promise<UpdateDayEventResult> {
 	const today = tokyoDate(now);
 	// 全体連絡の編集（services/announcement.ts）と同じく、編集できるかを条件にした1文の UPDATE にし、
-	// 書き換えられなかったときの理由を調べる SELECT を batch で一緒に送る
+	// 書き換えられなかったときの理由を調べる SELECT を batch で一緒に送る。
+	// 作成（createDayEvent）と同じく、開催日の行に FOR SHARE のロックは掛けない。休止と同時に来た編集が休止のあとに反映されても、
+	// 休止しても予定を残す決まり（2026-12-14, Issue #59 で決定）で許している「休止日に予定がある」状態と同じで、壊れた状態にならないため
 	const [updated, found] = await db.batch([
 		db
 			.update(dayEvents)

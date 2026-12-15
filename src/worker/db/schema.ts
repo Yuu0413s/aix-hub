@@ -260,6 +260,9 @@ export const dayEvents = pgTable(
 			"dayEvents_startTime_endTime_check",
 			sql`${table.startTime} < ${table.endTime}`,
 		),
+		// 日別の表（routes/days.ts）は開くたびに、その日の予定だけを seminarDayId で探すため。
+		// 無いと、予定がたまるほど過去の日の分まで毎回すべて読むことになる
+		index("dayEvents_seminarDayId_idx").on(table.seminarDayId),
 	],
 );
 
