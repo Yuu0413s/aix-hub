@@ -282,22 +282,27 @@ export function DayPage() {
 								: "（理由は登録されていません）"}
 						</p>
 					)}
-					{eventEditing && (
-						<div className="mt-4">
-							<DayEventForm
-								// 入力欄が開いている間は予定の「編集」を押せないため、ふだんは開いたまま別の予定に切り替わらない。
-								// 念のため、予定が変わったら入力欄の中身を作り直す（前の予定の入力が残らないように）
-								key={
-									eventEditing.kind === "edit" ? eventEditing.event.id : "new"
-								}
-								date={date}
-								slots={data.slots}
-								event={eventEditing.kind === "edit" ? eventEditing.event : null}
-								onDone={() => setEventEditing(null)}
-								onCancel={() => setEventEditing(null)}
-							/>
-						</div>
-					)}
+				</>
+			)}
+			{/* 入力欄は、取り直しに失敗しても（エラー中も）出したままにする。外すと書きかけの入力が消えるため
+			    （通信が切れると、保存も取り直しも続けて失敗する）。全体連絡の入力欄が一覧のエラー表示の外にあるのと同じ。
+			    時刻の選択肢は、TanStack Query が残している前回の data の枠から作る */}
+			{data && eventEditing && (
+				<div className="mt-4">
+					<DayEventForm
+						// 入力欄が開いている間は予定の「編集」を押せないため、ふだんは開いたまま別の予定に切り替わらない。
+						// 念のため、予定が変わったら入力欄の中身を作り直す（前の予定の入力が残らないように）
+						key={eventEditing.kind === "edit" ? eventEditing.event.id : "new"}
+						date={date}
+						slots={data.slots}
+						event={eventEditing.kind === "edit" ? eventEditing.event : null}
+						onDone={() => setEventEditing(null)}
+						onCancel={() => setEventEditing(null)}
+					/>
+				</div>
+			)}
+			{data && !dayQuery.isError && (
+				<>
 					{outsideEvents.length > 0 && (
 						<section className="mt-4">
 							<h2 className="text-sm font-bold">枠の外の予定</h2>
