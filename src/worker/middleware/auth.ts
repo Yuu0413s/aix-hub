@@ -1,6 +1,7 @@
 import { createMiddleware } from "hono/factory";
 import { API_ERROR_CODES, errorBody } from "../../shared/api-errors";
 import {
+	DAY_EVENT_WRITER_ROLES,
 	GUEST_RESERVER_ROLES,
 	RESERVER_ROLES,
 	type UserRole,
@@ -74,6 +75,15 @@ export function isReserver(user: AuthUser) {
 export function isGuestReserver(user: AuthUser) {
 	return (
 		(GUEST_RESERVER_ROLES as readonly UserRole[]).includes(user.role) &&
+		isProfileRegistered(user)
+	);
+}
+
+// 日別の表に予定を入れられる人か（isReserver の予定版）。予定の作成の API では requireProfile と requireRole(...DAY_EVENT_WRITER_ROLES) で
+// 同じことを確かめ、日別の表ではこれで isEventCreatable を決める
+export function isDayEventWriter(user: AuthUser) {
+	return (
+		(DAY_EVENT_WRITER_ROLES as readonly UserRole[]).includes(user.role) &&
 		isProfileRegistered(user)
 	);
 }

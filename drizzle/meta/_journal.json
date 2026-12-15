@@ -64,6 +64,20 @@
       "when": 1797217536912,
       "tag": "0008_familiar_firebrand",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797292977185,
+      "tag": "0009_known_black_cat",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797301459330,
+      "tag": "0010_wise_sprite",
+      "breakpoints": true
     }
   ]
 }

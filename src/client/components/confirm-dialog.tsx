@@ -66,7 +66,8 @@ export function ConfirmDialog({
 			}}
 			className={DIALOG_CLASS}
 		>
-			<p className="text-sm">{message}</p>
+			{/* 空白の無い長い文字（予定のタイトルなど）も折り返し、幅 375px でダイアログからはみ出さないようにする */}
+			<p className="text-sm break-words">{message}</p>
 			{errorMessage && (
 				<p role="alert" className="mt-3 text-sm text-danger">
 					{errorMessage}

@@ -1,8 +1,14 @@
 import type { InferResponseType } from "hono/client";
+import type { EventCell } from "../../shared/day-event";
 import { formatDisplayName } from "../../shared/grade";
 import { formatPeriod, SLOT_KIND_LABELS } from "../../shared/schedule-template";
 import type { api } from "../lib/api";
 import { TEXT_LINK_CLASS } from "./class-names";
+import {
+	type DayEvent,
+	type DayEventHandlers,
+	DayEventItem,
+} from "./day-event-item";
 
 // 1枠分の形は、GET /api/days/:date の成功時のレスポンスの型から作る（手で書くと、API を変えたときに食い違うため）
 export type DaySlot = InferResponseType<
@@ -107,17 +113,25 @@ function ReserverCell({
 	return label;
 }
 
-// スプシ風の枠の表。発表枠・休憩・先生からの共有・なし をすべて行として並べる
+// スプシ風の枠の表。発表枠・休憩・先生からの共有・なし をすべて行として並べる。
+// 右端の「予定」の列は、予定の時間帯に重なる枠をまとめた1つのセル（rowSpan）に予定を出す（時限のセルと同じ見せ方。Issue #59）。
+// どの枠にも重ならない予定は、この表には出さず、呼び出し側（routes/day.tsx）が表の上に出す
 export function DaySlotTable({
 	slots,
+	eventCells,
 	isClosed,
 	onReserve,
 	onCancel,
+	eventHandlers,
 }: {
 	slots: DaySlot[];
+	// slots と同じ並び・同じ長さの、予定のセル（buildEventCells の cells）。
+	// 「枠の外の予定」と同じ1回の計算の結果を渡し、表にも枠の外にも出ない予定ができないようにする
+	eventCells: (EventCell<DayEvent> | null)[];
 	isClosed: boolean;
 	onReserve: (slot: DaySlot) => void;
 	onCancel: (slot: DaySlot, reservation: Reservation) => void;
+	eventHandlers: DayEventHandlers;
 }) {
 	const rowSpans = periodRowSpans(slots);
 
@@ -129,6 +143,7 @@ export function DaySlotTable({
 				<col className="w-12" />
 				<col className="w-14" />
 				<col className="w-14" />
+				<col />
 				<col />
 			</colgroup>
 			<thead>
@@ -145,6 +160,9 @@ export function DaySlotTable({
 					<th scope="col" className="border border-line px-2 py-1">
 						予約者
 					</th>
+					<th scope="col" className="border border-line px-2 py-1">
+						予定
+					</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -153,6 +171,8 @@ export function DaySlotTable({
 					const isPresentation = slot.kind === "presentation";
 					const isFree = isPresentation && slot.reservation === null;
 					const timeCellClass = `border border-line px-1 py-1 text-center tabular-nums ${isPresentation ? "" : "bg-surface-muted"}`;
+					// 上の行のセルにまとめられた行は null（その行には予定のセルを置かない）
+					const eventCell = eventCells[index];
 					return (
 						<tr key={slot.id}>
 							{rowSpan > 0 && (
@@ -176,6 +196,23 @@ export function DaySlotTable({
 									onCancel={onCancel}
 								/>
 							</td>
+							{eventCell && (
+								<td
+									rowSpan={eventCell.rowSpan}
+									// 予定のあるセルだけ薄い青にし、どの枠からどの枠までの予定かをひと目で分かるようにする
+									className={`border border-line px-2 py-1 align-top ${eventCell.events.length > 0 ? "bg-accent-muted" : ""}`}
+								>
+									<div className="divide-y divide-line">
+										{eventCell.events.map((event) => (
+											<DayEventItem
+												key={event.id}
+												event={event}
+												{...eventHandlers}
+											/>
+										))}
+									</div>
+								</td>
+							)}
 						</tr>
 					);
 				})}

@@ -33,8 +33,12 @@ export const API_ERROR_CODES = {
 	CONFERENCE_ALREADY_PARTICIPATING: "CONFERENCE_ALREADY_PARTICIPATING",
 	// 参加の行が無い、または URL の学会の参加者でない（すでに取り消されたときなど）
 	CONFERENCE_PARTICIPANT_NOT_FOUND: "CONFERENCE_PARTICIPANT_NOT_FOUND",
-	// 今日より前の開催日（休止・再開できない）。まとめての休止では、該当する日を error.dates で返す
+	// 今日より前の開催日（休止・再開できない。日別の表の予定も入れられない・編集できない）。まとめての休止では、該当する日を error.dates で返す
 	SEMINAR_DAY_PAST: "SEMINAR_DAY_PAST",
+	// 休止日（日別の表の予定を入れられない・編集できない）。枠の予約の SLOT_NOT_RESERVABLE と分け、画面で理由を伝えられるようにする
+	SEMINAR_DAY_CLOSED: "SEMINAR_DAY_CLOSED",
+	// 日別の表の予定が無い（すでに削除されたときなど）
+	DAY_EVENT_NOT_FOUND: "DAY_EVENT_NOT_FOUND",
 	// 学年暦の読み取り（Gemini）の API キーが無い、またはキー・モデル名が違う（admin には直せない）
 	ACADEMIC_CALENDAR_NOT_CONFIGURED: "ACADEMIC_CALENDAR_NOT_CONFIGURED",
 	// Gemini の回数の上限に達した

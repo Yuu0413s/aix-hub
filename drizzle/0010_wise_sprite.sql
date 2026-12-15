@@ -1,0 +1,1 @@
+CREATE INDEX "dayEvents_seminarDayId_idx" ON "dayEvents" USING btree ("seminarDayId");

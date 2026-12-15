@@ -5,6 +5,7 @@ import { createAuth } from "../../src/worker/auth";
 import {
 	announcements,
 	conferenceParticipants,
+	dayEvents,
 	gradePromotions,
 	reservations,
 	users,
@@ -106,7 +107,7 @@ export function useTestUsers(getDatabaseUrl = getTestDatabaseUrl) {
 
 	afterEach(async () => {
 		if (usedEmails.length > 0) {
-			// 連絡・予約（ゲストの予約の作成者を含む）・学年更新の記録・学会の参加の外部キーは RESTRICT のため、そのユーザーの分を先に消す。
+			// 連絡・予約（ゲストの予約の作成者を含む）・日別の表の予定・学年更新の記録・学会の参加の外部キーは RESTRICT のため、そのユーザーの分を先に消す。
 			// テストの時間はほぼ Neon との往復待ちのため、batch で1回の往復にまとめる（batch は並べた順に実行する）
 			const testUserIds = db
 				.select({ id: users.id })
@@ -119,6 +120,7 @@ export function useTestUsers(getDatabaseUrl = getTestDatabaseUrl) {
 				db
 					.delete(announcements)
 					.where(inArray(announcements.authorId, testUserIds)),
+				db.delete(dayEvents).where(inArray(dayEvents.authorId, testUserIds)),
 				// ゲストの予約は userId を持たないため、入れた人（createdById）でも消す
 				db
 					.delete(reservations)

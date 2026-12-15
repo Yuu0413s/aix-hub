@@ -24,8 +24,8 @@
 | 役割 | できること |
 |---|---|
 | student（学生） | 予約・取消 / 自分の予約一覧と発表回数を見る / 表示名を変える |
-| teacher（先生） | 全体連絡を書く（自分の分を編集・削除）/ 全員の発表回数を見る。予約はしない（例外として、ゲストの予約を入れる・取り消すことだけできる） |
-| admin（管理者） | student の機能すべて / 全体連絡の管理（全員分）/ 他人の予約の取消 / ゲストの予約を入れる / 管理画面 |
+| teacher（先生） | 全体連絡を書く（自分の分を編集・削除）/ 日別の表の予定を入れる（自分の分を編集・削除）/ 全員の発表回数を見る。予約はしない（例外として、ゲストの予約を入れる・取り消すことだけできる） |
+| admin（管理者） | student の機能すべて / 全体連絡の管理（全員分）/ 日別の表の予定を入れる（全員分を編集・削除）/ 他人の予約の取消 / ゲストの予約を入れる / 管理画面 |
 
 - ゲスト（2026-12-14, Issue #58 で決定）: ログインできない人（ほかの研究室の人・外部の発表者など）。teacher / admin が日別の表から空いている発表枠に名前を入れる。アカウントを持たず、発表回数・発表回数一覧・マイページの予約一覧には数えない
 - 役割は、最初のログイン（アカウントの作成時）にドメインで決める。`@stu.` は `student`、`@ds.` は `teacher`（2026-11-14, Issue #27 で決定）
@@ -71,6 +71,7 @@
 | 2 | トップ：月カレンダー ＋ 今週の全体連絡 | 全員 |
 | 3 | 日別の枠の表（スプシ風）→ 空き枠をクリック → 「予約しますか？」→ はい で確定 | student / admin |
 | 3-2 | 日別の枠の表の空き枠に、ゲスト（ログインできない人）の名前を入れて予約する・ゲストの予約を取り消す | teacher / admin |
+| 3-3 | 日別の表の時間帯に予定（タイトル・メモ）を入れる・編集・削除する（本人の分。admin は全員分）。予定は全員が見られる | teacher / admin |
 | 4 | 自分の予約の確認・取消（マイページ / 日別の表の自分の名前から） | student / admin |
 | 5 | マイページ：予約一覧・発表回数・表示名の変更（学年は変更不可）・カレンダーの週の始まりの選択。teacher / admin は今日（または次の開催日）の予約者も見る | 全員 |
 | 6 | 全体連絡の作成・編集・削除（本人の分。admin は全員分） | teacher / admin |
@@ -92,6 +93,7 @@
 
 相談内容・要望・先生からの連絡（予約ごと）・日ごとのメモ。
 先生からの連絡は全体連絡にまとめ、相談内容・要望は別ドキュメントで管理する。
+日ごとのメモは引き継がないが、会議やゼミの予定は、日別の表の時間帯ごとの予定（#59）としてその時間帯に書ける。日付全体への連絡は全体連絡に書く。
 
 ## 5. 画面構成
 
@@ -103,7 +105,7 @@
 [トップ]  /                   月カレンダー ＋ 今週の全体連絡（teacher / admin はここから書く）
   │ 日付をクリック（過去の日付も開ける）
   ▼
-[日別の枠の表]  /days/:date    スプシ風の表（時限・開始・終了・予約者名）
+[日別の枠の表]  /days/:date    スプシ風の表（時限・開始・終了・予約者名・予定）
   │ 空き枠をクリック                    自分の名前をクリック → 取消
   ▼
 (ダイアログ)「13:30〜13:50 を予約しますか？」→ はい / いいえ
@@ -138,6 +140,18 @@
   - 休止・枠の種類の変更では、ほかの予約と同じく消す
   - 役割を teacher に変えたときに消すのはその人の開始前の予約だけで、ゲストの予約は消さない
   - 予約できない枠（発表以外・休止日・開始後）への予約は `409 SLOT_NOT_RESERVABLE`、埋まっている枠は `409 SLOT_TAKEN`、本人が取り消せない予約は `409 RESERVATION_NOT_CANCELABLE`
+- 日別の表の予定（2026-12-14, Issue #59 で決定）
+  - teacher / admin が、開催日（今日（日本時間）以降で休止でない日）の時間帯に、タイトル（1〜50文字。改行や見えない文字は使えない）とメモ（任意・500文字まで。改行とタブは使える。空欄は null）を入れる。文字数は絵文字1つ = 1文字で、前後の空白を除いて数える
+  - 予定は開催日の行（`seminarDays`）に紐づける。開催日の行が無い日（4週より先）には入れられない（`404 SEMINAR_DAY_NOT_FOUND`）。休止日は `409 SEMINAR_DAY_CLOSED`、今日より前は `409 SEMINAR_DAY_PAST`
+  - 同じ日の予定どうしの時間帯の重なりは許す（防ぐには EXCLUDE 制約と拡張機能 btree_gist が要り、Drizzle のスキーマで書けないため）
+  - 時刻は画面ではその日の枠の開始時刻・終了時刻から選ぶ。API は `HH:MM` なら受け付け、枠の時刻と一致するかは確かめない（枠の時刻は管理者があとで変えられるため）。編集中の予定の時刻が枠の時刻に無ければ、選択肢に足す
+  - 編集で日付は変えられない（変えられるのは時刻・タイトル・メモ）。編集は今日以降で休止でない日の予定だけ。削除は過去の日・休止日の予定でもできる
+  - 編集・削除できるのは、入れた本人と admin。入れた本人は、あとで役割が student に変わっても自分の分を直せ、日別の表にも「編集」「削除」が出る（編集は今日以降の開催中の日だけ。削除はいつでも）。「予定を入れる」は teacher / admin だけ
+  - 予定が入っている日をあとで休止にしても、予定は消さず、休講日の表にも出す（再開すれば元のとおり）
+  - 日別の表には「予定」の列を足し、予定の時間帯に重なる枠（枠の開始 < 予定の終了 かつ 枠の終了 > 予定の開始。境目が接しているだけの枠は含めない）をまとめた1つのセル（rowSpan）に出す。重なる枠の範囲が重なる予定どうしは1つのセルにまとめ、開始時刻の順に並べる。重なりとまとめ方は画面で決め、`src/shared/day-event.ts` でテストする
+  - どの枠にも重ならない予定（枠の時刻を変えたあとや、枠の無い日）は、表の上に「枠の外の予定」として出す
+  - 入力欄は全体連絡と同じく、表の上に開く（`<dialog>` は使わない。表の時刻を見ながら選べるように）。削除は確認ダイアログを通す
+  - マイページの「今日の予約者」には予定を出さない（`GET /api/days/next` は予定も返すが、画面は変えない）
 - マイページ（2026-10-29, Issue #8 で決定）
   - 予約一覧は「予約中」（日付の近い順）と「実施済み」（新しい順）に分ける
   - 開始時刻を過ぎた予約は、「済」になる前（当日、Cron の実行前）でも「実施済み」に入れる。発表回数は `done` の件数のため、反映は翌日になることを画面に添える（2026-10-29, Issue #8 のレビューで決定）
@@ -250,8 +264,9 @@
 
 ```
 users ──< reservations >── slots >── seminarDays
-  │  └──< gradePromotions
-  └──< announcements
+  │  ├──< gradePromotions                    │
+  │  └──< announcements                      │
+  └──< dayEvents >───────────────────────────┘
 ```
 
 | テーブル | 要点 |
@@ -261,6 +276,7 @@ users ──< reservations >── slots >── seminarDays
 | `slots` | `period`（3〜6）、開始・終了時刻、`kind`。UNIQUE(seminarDayId, startTime)、CHECK(`startTime < endTime`) |
 | `reservations` | `slotId` UNIQUE で二重予約を防ぐ。取消は物理削除。`status`（reserved / done）。ゲストの予約は `userId` が NULL で、`guestName`（名前）と `createdById`（入れた人）を持つ。CHECK で `userId` と `guestName` のどちらか一方だけ、`guestName` と `createdById` は両方あるか両方無いか |
 | `announcements` | 日付（`date`、金曜だけ。開催日の行には紐づけない）・書いた人（`authorId`）・本文（`body`）・表示期間（`displayFrom` / `displayUntil`、任意）。CHECK(`displayFrom <= displayUntil`)、CHECK(`date` が金曜) |
+| `dayEvents` | 日別の表の予定。開催日の行（`seminarDayId`）・開始と終了の時刻・タイトル・メモ（任意）・入れた人（`authorId`）。CHECK(`startTime < endTime`) |
 | `gradePromotions` | 学年更新の記録。`academicYear` UNIQUE で二重実行を防ぐ |
 
 - 発表回数は列に持たず、`done` の予約の件数で出す
@@ -276,8 +292,8 @@ users ──< reservations >── slots >── seminarDays
 | PATCH | `/api/me/profile` | ログイン済 | 表示名の変更（学年を含むと `400`）。未登録なら `409` |
 | GET | `/api/me/reservations` | ログイン済 | 自分の予約一覧 ＋ 発表回数 |
 | GET | `/api/days?month=YYYY-MM` | ログイン済 | 月内の開催日・状態・休止理由・空き枠の数 |
-| GET | `/api/days/next` | ログイン済 | 今日（Asia/Tokyo）以降で一番近い開催日（休止日も含む）の枠と予約者名。形は `/api/days/:date` と同じ。開催日が無ければ `200` で `{ day: null, slots: [] }` |
-| GET | `/api/days/:date` | ログイン済 | その日の枠と予約者名（休止日も枠を返す）。ログイン中の人が予約できるか（`isReservable`）・ゲストを入れられるか（`isGuestReservable`）・取り消せるかも返す。ゲストの予約は `guestName` を返し、表示名・学年は `null`。開催日でなければ `404` |
+| GET | `/api/days/next` | ログイン済 | 今日（Asia/Tokyo）以降で一番近い開催日（休止日も含む）の枠と予約者名・予定。形は `/api/days/:date` と同じ。開催日が無ければ `200` で `{ day: null, slots: [], events: [] }` |
+| GET | `/api/days/:date` | ログイン済 | その日の枠と予約者名（休止日も枠を返す）。ログイン中の人が予約できるか（`isReservable`）・ゲストを入れられるか（`isGuestReservable`）・取り消せるかも返す。ゲストの予約は `guestName` を返し、表示名・学年は `null`。その日の予定（`events`。開始時刻の順で、編集できるか `isEditable`・削除できるか `isDeletable` つき）と、予定を入れられるか（`day.isEventCreatable`）も返す。開催日でなければ `404` |
 | POST | `/api/slots/:slotId/reservations` | student / admin | 予約。埋まっている・予約できない枠なら `409`。処理の途中で teacher に変わったときも `403` |
 | POST | `/api/slots/:slotId/guest-reservations` | teacher / admin | ゲストの予約（本文 `{ guestName }`）。名前が空・21文字以上・改行などは `400`、埋まっている・予約できない枠なら `409`、枠が無ければ `404` |
 | DELETE | `/api/reservations/:id` | 本人 / teacher（ゲストの予約だけ）/ admin | 取消。本人でも開始後・「済」なら `409`。teacher と admin はゲストの予約をいつでも取り消せる |
@@ -285,6 +301,8 @@ users ──< reservations >── slots >── seminarDays
 | GET | `/api/announcements/upcoming` | ログイン済 | 編集できる、表示前の全体連絡（teacher は自分の分、admin は全員分） |
 | POST | `/api/announcements` | teacher / admin | 全体連絡の作成。金曜でない日付なら `400 VALIDATION_ERROR`（開催日の行が無い金曜でも作れる） |
 | PATCH / DELETE | `/api/announcements/:id` | 書いた本人 / admin | 編集・削除。他人の連絡なら `403`、連絡が無ければ `404 ANNOUNCEMENT_NOT_FOUND`、（PATCH で）金曜でない日付なら `400 VALIDATION_ERROR` |
+| POST | `/api/day-events` | teacher / admin | 予定の作成（本文 `{ date, startTime, endTime, title, memo }`）。開始 ≧ 終了・タイトルが空や51文字以上・メモが501文字以上などは `400`、今日より前は `409 SEMINAR_DAY_PAST`、開催日の行が無ければ `404 SEMINAR_DAY_NOT_FOUND`、休止日は `409 SEMINAR_DAY_CLOSED` |
+| PATCH / DELETE | `/api/day-events/:id` | 入れた本人 / admin | 編集（本文 `{ startTime, endTime, title, memo }`。`date` を含むと `400`）・削除。予定が無ければ `404 DAY_EVENT_NOT_FOUND`、他人の予定なら `403`、（PATCH で）今日より前は `409 SEMINAR_DAY_PAST`、休止日は `409 SEMINAR_DAY_CLOSED` |
 | GET | `/api/stats/presentations` | teacher / admin | 全員の発表回数 |
 | GET | `/api/admin/grade-promotions` | admin | 今の年度の実行状況（年度・実行できる期間か・実行済みの情報）と対象者の一覧 |
 | POST | `/api/admin/grade-promotions` | admin | 学年更新（卒業する人の開始前の予約を削除）。4月以外は `409 GRADE_PROMOTION_NOT_OPEN`、同じ年度は `409 GRADE_PROMOTION_ALREADY_EXECUTED`、進路の抜けは `409 GRADE_PROMOTION_PATH_REQUIRED`、在籍中の admin が0人になるなら `409 LAST_ADMIN` |
@@ -314,12 +332,13 @@ users ──< reservations >── slots >── seminarDays
 │   │   ├── gemini.ts                Gemini の REST 呼び出し（Files API へ送る → ACTIVE を待つ → 読ませる → 消す）と失敗の分類
 │   │   ├── validator.ts             zod の検証エラーを共通の形の 400 で返す（JSON・クエリ・パス・フォーム）
 │   │   ├── middleware/
-│   │   │   └── auth.ts              requireAuth / requireRole / requireProfile（未登録なら 403）、予約できる人か（isReserver）・ゲストを入れられる人か（isGuestReserver）
+│   │   │   └── auth.ts              requireAuth / requireRole / requireProfile（未登録なら 403）、予約できる人か（isReserver）・ゲストを入れられる人か（isGuestReserver）・予定を入れられる人か（isDayEventWriter）
 │   │   ├── routes/
 │   │   │   ├── me.ts
 │   │   │   ├── days.ts
 │   │   │   ├── reservations.ts
 │   │   │   ├── announcements.ts
+│   │   │   ├── day-events.ts
 │   │   │   ├── stats.ts
 │   │   │   └── admin.ts
 │   │   ├── services/                ロジック本体（テストの中心）
@@ -330,7 +349,8 @@ users ──< reservations >── slots >── seminarDays
 │   │   │   ├── slot.ts              管理者による枠の編集（種類を presentation から presentation 以外にしたら予約を削除）
 │   │   │   ├── user.ts              管理者向けの利用者一覧と役割の変更（最後の admin の保護、teacher にしたら学年と開始前の予約を削除）
 │   │   │   ├── grade-promotion.ts   学年更新の状況の取得と実行（4月の間だけ、1年度に1回。卒業する人の開始前の予約を削除）
-│   │   │   └── announcement.ts      全体連絡の作成・編集・削除と、編集できるか／表示中か／表示前かの SQL の条件
+│   │   │   ├── announcement.ts      全体連絡の作成・編集・削除と、編集できるか／表示中か／表示前かの SQL の条件
+│   │   │   └── day-event.ts         日別の表の予定の作成・編集・削除と、編集できるか／削除できるかの SQL の条件
 │   │   ├── cron.ts                  Cron の処理（開催日の作成と予約の「済」への更新を別々に動かす。失敗したら秘密情報を伏せてログに出し、中身のない Error を投げ直す）
 │   │   └── db/
 │   │       ├── schema.ts
@@ -353,13 +373,14 @@ users ──< reservations >── slots >── seminarDays
 │   │   │       ├── day-slots.tsx    その日の枠の編集
 │   │   │       ├── days-import.tsx  学年暦から休止日をまとめて登録
 │   │   │       └── users.tsx
-│   │   ├── components/              ヘッダー・カレンダー・枠の表・確認ダイアログ・ゲストの予約のダイアログ・全体連絡 など
+│   │   ├── components/              ヘッダー・カレンダー・枠の表・確認ダイアログ・ゲストの予約のダイアログ・全体連絡・予定の表示（day-event-item.tsx）と入力欄（day-event-form.tsx） など
 │   │   └── lib/
 │   │       ├── api.ts
 │   │       ├── action-error.ts      予約・取消・ゲストの予約の失敗の文言（日別の表とマイページで共有）
 │   │       ├── admin-tabs.ts        管理画面のタブの一覧（管理画面と admin のマイページで共有）
 │   │       ├── announcement-error.ts 全体連絡の作成・編集・削除の失敗の文言
 │   │       ├── auth-client.ts       better-auth クライアント・ログイン確認の loader・自分の情報（useMe）
+│   │       ├── day-event-error.ts   日別の表の予定の作成・編集・削除の失敗の文言
 │   │       ├── day-query.ts         その日の枠の取得（日別の表と枠の編集で共有）
 │   │       ├── format-date.ts       日付・月の表示（3月5日（金）・2032年3月）
 │   │       ├── month-days-query.ts  月の開催日の取得（カレンダーと、連絡の日付のカレンダーの休講の印で共有）
@@ -369,9 +390,10 @@ users ──< reservations >── slots >── seminarDays
 │       ├── date.ts                  日本時間の日付・月の計算、実在する日付か・金曜かの判定、枠の時刻の形式（画面でも使うため zod と分ける）
 │       ├── schedule-template.ts     時間割テンプレート・枠の種類の一覧と表示名・時限の表示（DB の enum もここから作る）
 │       ├── grade.ts                 学年の表示・進級の対応表
-│       ├── user-role.ts             役割の一覧と表示名（DB の enum もここから作る）、予約できる役割（RESERVER_ROLES）・ゲストを入れられる役割（GUEST_RESERVER_ROLES）
+│       ├── user-role.ts             役割の一覧と表示名（DB の enum もここから作る）、予約できる役割（RESERVER_ROLES）・ゲストを入れられる役割（GUEST_RESERVER_ROLES）・予定を入れられる役割（DAY_EVENT_WRITER_ROLES）
 │       ├── profile.ts               表示名とゲストの名前の上限・文字数の数え方（全体連絡の本文でも使う。画面でも使うため zod と分ける）、登録時に学年が要るか
 │       ├── announcement.ts          全体連絡の本文の上限・開始日が空のときに表示を始める日・入力欄で送る前に止める理由・日付のカレンダーで選べる月と日（画面でも使うため zod と分ける）
+│       ├── day-event.ts             日別の表の予定のタイトル・メモの上限、枠と予定が重なるかの判定・表のセルへのまとめ方・時刻の選択肢・入力欄で送る前に止める理由（画面でも使うため zod と分ける）
 │       ├── seminar-day.ts           休止理由の上限（画面でも使うため zod と分ける）
 │       ├── academic-calendar.ts     学年暦のファイルの上限・形式、一度に休止にできる日数、候補の種類（画面でも使うため zod と分ける）
 │       ├── api-errors.ts            エラーレスポンスの code の一覧

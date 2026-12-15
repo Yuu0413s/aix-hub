@@ -1473,7 +1473,7 @@ describe("GET /api/days/next で次の開催日が無いとき（テスト専用
 	});
 
 	// 開催日が無いのは失敗ではなく、普通にありうる状態のため、404 ではなく 200 で返す（2026-11-14, Issue #28 で決定）
-	test("今日以降に開催日が無ければ、200 で day を null、slots を空の配列で返す。今日より前の開催日は返さない", async () => {
+	test("今日以降に開催日が無ければ、200 で day を null、slots と events を空の配列で返す。今日より前の開催日は返さない", async () => {
 		const { cookie } = await signInWithProfile();
 		await insertDay("2099-12-18", { kinds: ["presentation"] });
 
@@ -1484,6 +1484,6 @@ describe("GET /api/days/next で次の開催日が無いとき（テスト専用
 		);
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ day: null, slots: [] });
+		expect(await res.json()).toEqual({ day: null, slots: [], events: [] });
 	});
 });

@@ -12,6 +12,7 @@ import {
 	conferenceParticipants,
 	conferenceSeries,
 	conferences,
+	dayEvents,
 	reservations,
 	seminarDays,
 	slots,
@@ -42,7 +43,7 @@ export type ConferenceValues = Partial<
 >;
 
 // テストのデータを DB に直接入れる。ユーザーは testUsers のアドレスで作り、テストごとに片付けられるようにする。
-// 開催日・枠・予約・連絡は、呼ぶ側が deleteSeminarDaysBetween で片付ける。
+// 開催日・枠・予約・連絡・予定は、呼ぶ側が deleteSeminarDaysBetween で片付ける。
 // 学会シリーズ・学会・参加者は、呼ぶ側が afterEach で deleteInsertedConferences を呼んで片付ける
 export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 	// 作った学会シリーズ。片付け（deleteInsertedConferences）で、その学会と参加者ごと消す
@@ -239,6 +240,62 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 				.select({ id: announcements.id })
 				.from(announcements)
 				.where(eq(announcements.authorId, authorId));
+		},
+
+		// date の開催日の行に予定を入れ、id を返す。開催日の行は先に insertDay などで作っておく
+		async insertDayEvent({
+			date,
+			authorId,
+			startTime,
+			endTime,
+			title = "研究室会議",
+			memo = null,
+		}: {
+			date: string;
+			authorId: string;
+			startTime: string;
+			endTime: string;
+			title?: string;
+			memo?: string | null;
+		}) {
+			const db = testUsers.db();
+			const [day] = await db
+				.select({ id: seminarDays.id })
+				.from(seminarDays)
+				.where(eq(seminarDays.date, date));
+			if (!day) {
+				throw new Error(`${date} の開催日の行がありません`);
+			}
+			const id = createId();
+			await db.insert(dayEvents).values({
+				id,
+				seminarDayId: day.id,
+				startTime,
+				endTime,
+				title,
+				memo,
+				authorId,
+			});
+			return id;
+		},
+
+		// 予定の行（日付・時刻・タイトル・メモ・作成者）を DB から直接読む。無ければ undefined。
+		// 時刻は DB の time の形（13:30:00）のまま返す
+		async findDayEvent(dayEventId: string) {
+			const [dayEvent] = await testUsers
+				.db()
+				.select({
+					date: seminarDays.date,
+					startTime: dayEvents.startTime,
+					endTime: dayEvents.endTime,
+					title: dayEvents.title,
+					memo: dayEvents.memo,
+					authorId: dayEvents.authorId,
+				})
+				.from(dayEvents)
+				.innerJoin(seminarDays, eq(seminarDays.id, dayEvents.seminarDayId))
+				.where(eq(dayEvents.id, dayEventId));
+			return dayEvent;
 		},
 
 		// プロフィール登録済みのユーザーとしてログインし、API に付けて送るクッキーと、ユーザーの id を返す
