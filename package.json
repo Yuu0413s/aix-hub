@@ -39,7 +39,7 @@
 		"drizzle-kit": "^0.31.11",
 		"tailwindcss": "^4.3.3",
 		"typescript": "^7.0.2",
-		"vite": "^8.3.2",
+		"vite": "^8.3.8",
 		"wrangler": "^4.146.0"
 	}
 }
