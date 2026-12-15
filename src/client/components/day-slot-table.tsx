@@ -1,5 +1,5 @@
 import type { InferResponseType } from "hono/client";
-import { buildEventCells } from "../../shared/day-event";
+import type { EventCell } from "../../shared/day-event";
 import { formatDisplayName } from "../../shared/grade";
 import { formatPeriod, SLOT_KIND_LABELS } from "../../shared/schedule-template";
 import type { api } from "../lib/api";
@@ -118,21 +118,22 @@ function ReserverCell({
 // どの枠にも重ならない予定は、この表には出さず、呼び出し側（routes/day.tsx）が表の上に出す
 export function DaySlotTable({
 	slots,
-	events,
+	eventCells,
 	isClosed,
 	onReserve,
 	onCancel,
 	eventHandlers,
 }: {
 	slots: DaySlot[];
-	events: DayEvent[];
+	// slots と同じ並び・同じ長さの、予定のセル（buildEventCells の cells）。
+	// 「枠の外の予定」と同じ1回の計算の結果を渡し、表にも枠の外にも出ない予定ができないようにする
+	eventCells: (EventCell<DayEvent> | null)[];
 	isClosed: boolean;
 	onReserve: (slot: DaySlot) => void;
 	onCancel: (slot: DaySlot, reservation: Reservation) => void;
 	eventHandlers: DayEventHandlers;
 }) {
 	const rowSpans = periodRowSpans(slots);
-	const { cells: eventCells } = buildEventCells(slots, events);
 
 	return (
 		<table

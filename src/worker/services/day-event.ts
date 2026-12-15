@@ -65,7 +65,7 @@ export async function createDayEvent(
 
 	// 「開催中か確かめてから入れる」2段階にすると、間に休止が入れるため、開催中の行を選んで入れる1文の INSERT にする。
 	// 予約（services/reservation.ts）と違い FOR SHARE のロックは掛けない。休止と同時に来て予定が休止日に残っても、
-	// 休止しても予定を残す決まり（D-13）で許している状態と同じで、壊れた状態にならないため
+	// 休止しても予定を残す決まり（2026-12-14, Issue #59 で決定）で許している状態と同じで、壊れた状態にならないため
 	const [inserted, found] = await db.batch([
 		db
 			.insert(dayEvents)

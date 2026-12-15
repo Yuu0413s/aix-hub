@@ -10,6 +10,11 @@ function slot(startTime: string, endTime: string) {
 	return { startTime, endTime };
 }
 
+// 予定の時間帯だけを比べるテストで使う。枠用の slot と取り違えないよう、予定の側はこれで作る
+function eventTime(startTime: string, endTime: string) {
+	return { startTime, endTime };
+}
+
 // 予定は、どれがどのセルに入ったかを見分けられるよう名前を付ける
 function event(name: string, startTime: string, endTime: string) {
 	return { name, startTime, endTime };
@@ -18,31 +23,46 @@ function event(name: string, startTime: string, endTime: string) {
 describe("isSlotOverlappingEvent", () => {
 	test("予定の時間帯が枠の途中から始まると重なる", () => {
 		expect(
-			isSlotOverlappingEvent(slot("13:30", "13:50"), slot("13:40", "14:10")),
+			isSlotOverlappingEvent(
+				slot("13:30", "13:50"),
+				eventTime("13:40", "14:10"),
+			),
 		).toBe(true);
 	});
 
 	test("予定の終了と枠の開始が接しているだけなら重ならない", () => {
 		expect(
-			isSlotOverlappingEvent(slot("13:50", "14:00"), slot("13:30", "13:50")),
+			isSlotOverlappingEvent(
+				slot("13:50", "14:00"),
+				eventTime("13:30", "13:50"),
+			),
 		).toBe(false);
 	});
 
 	test("枠の終了と予定の開始が接しているだけなら重ならない", () => {
 		expect(
-			isSlotOverlappingEvent(slot("13:10", "13:30"), slot("13:30", "13:50")),
+			isSlotOverlappingEvent(
+				slot("13:10", "13:30"),
+				eventTime("13:30", "13:50"),
+			),
 		).toBe(false);
 	});
 
 	test("予定が枠より前に終わると重ならない", () => {
 		expect(
-			isSlotOverlappingEvent(slot("14:00", "14:20"), slot("13:30", "13:50")),
+			isSlotOverlappingEvent(
+				slot("14:00", "14:20"),
+				eventTime("13:30", "13:50"),
+			),
 		).toBe(false);
 	});
 
 	test("予定が枠をすっぽり含むと重なる", () => {
 		expect(
-			isSlotOverlappingEvent(slot("13:30", "13:50"), slot("13:00", "15:00")),
+			isSlotOverlappingEvent(
+				slot("13:30", "13:50"),
+				eventTime("13:00", "15:00"),
+			),
 		).toBe(true);
 	});
 });
@@ -174,7 +194,7 @@ describe("dayEventTimeOptions", () => {
 	test("編集中の予定の時刻が枠の時刻に無ければ、選択肢に足して昇順に並べる", () => {
 		const slots = [slot("13:30", "13:50"), slot("13:50", "14:10")];
 
-		expect(dayEventTimeOptions(slots, slot("13:40", "14:00"))).toEqual({
+		expect(dayEventTimeOptions(slots, eventTime("13:40", "14:00"))).toEqual({
 			startTimes: ["13:30", "13:40", "13:50"],
 			endTimes: ["13:50", "14:00", "14:10"],
 		});
@@ -183,7 +203,7 @@ describe("dayEventTimeOptions", () => {
 	test("編集中の予定の時刻が枠の時刻にあれば、二重に足さない", () => {
 		const slots = [slot("13:30", "13:50"), slot("13:50", "14:10")];
 
-		expect(dayEventTimeOptions(slots, slot("13:30", "14:10"))).toEqual({
+		expect(dayEventTimeOptions(slots, eventTime("13:30", "14:10"))).toEqual({
 			startTimes: ["13:30", "13:50"],
 			endTimes: ["13:50", "14:10"],
 		});

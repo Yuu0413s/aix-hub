@@ -214,10 +214,11 @@ export function DayPage() {
 		onEdit: (event) => setEventEditing({ kind: "edit", event }),
 		onDelete: openEventDeleteDialog,
 	};
-	// 表の行（枠）に重ならない予定。表には出ないため、表の上にまとめて出す（枠の時刻を変えたあとや枠の無い日に、予定が見えなくならないように）
-	const outsideEvents = data
-		? buildEventCells(data.slots, data.events).outsideEvents
-		: [];
+	// 表のセルと「枠の外の予定」を1回の計算で振り分ける（別々に計算すると、渡す枠がずれたときに、どちらにも出ない予定ができるため）。
+	// 表の行（枠）に重ならない予定は表には出ないため、表の上にまとめて出す（枠の時刻を変えたあとや枠の無い日に、予定が見えなくならないように）
+	const { cells: eventCells, outsideEvents } = data
+		? buildEventCells(data.slots, data.events)
+		: { cells: [], outsideEvents: [] };
 
 	// 表の画面なので、PC ではほかの画面より広げる（Issue #37）
 	return (
@@ -315,7 +316,7 @@ export function DayPage() {
 						{data.slots.length > 0 ? (
 							<DaySlotTable
 								slots={data.slots}
-								events={data.events}
+								eventCells={eventCells}
 								eventHandlers={eventHandlers}
 								isClosed={data.day.status === "closed"}
 								onReserve={openReserveDialog}
