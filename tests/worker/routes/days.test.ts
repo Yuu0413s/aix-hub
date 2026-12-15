@@ -768,13 +768,19 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 			});
 			const creatorId = await insertUser("森谷", null, "teacher");
 			await insertGuestReservation(idAt(slotIds, 0), "山田", creatorId);
-			const teacher = await signInWithProfile("teacher");
-			const admin = await signInWithProfile("admin");
-			const student = await signInWithProfile("student");
+			// 3人分のログインと取得を順に待つと、CI（テスト用 DB を6ファイルで同時に使う）で既定の 5 秒を超えるため、同時に送る。
+			// ログインは毎回別のアドレスと別の認証で行うため、同時に送ってもぶつからない
+			const [teacher, admin, student] = await Promise.all([
+				signInWithProfile("teacher"),
+				signInWithProfile("admin"),
+				signInWithProfile("student"),
+			]);
 
-			const teacherSlots = await fetchSlots("2032-03-05", teacher.cookie);
-			const adminSlots = await fetchSlots("2032-03-05", admin.cookie);
-			const studentSlots = await fetchSlots("2032-03-05", student.cookie);
+			const [teacherSlots, adminSlots, studentSlots] = await Promise.all([
+				fetchSlots("2032-03-05", teacher.cookie),
+				fetchSlots("2032-03-05", admin.cookie),
+				fetchSlots("2032-03-05", student.cookie),
+			]);
 
 			expect(
 				teacherSlots.map((slot) => slot.reservation?.isCancelable),
