@@ -608,14 +608,18 @@ describe("予約・取消の API（テスト用 DB）", () => {
 
 		test("閉じる予定を消すと、その枠に予約できる", async () => {
 			const slotIds = await insertThreeSlots();
-			const author = await signInWithProfile("teacher");
+			// ログインと予定の作成を順に待つと、CI（テスト用 DB を6ファイルで同時に使う）で既定の 5 秒を超えるため、同時に送る。
+			// ログインは毎回別のアドレスと別の認証で行うため、同時に送ってもぶつからない
+			const [author, { cookie }] = await Promise.all([
+				signInWithProfile("teacher"),
+				signInWithProfile(),
+			]);
 			const dayEventId = await insertDayEvent({
 				date: FUTURE_DAY,
 				authorId: author.userId,
 				...CLOSING,
 				isClosingSlots: true,
 			});
-			const { cookie } = await signInWithProfile();
 
 			const deleteRes = await sendDayEventRequest(
 				"DELETE",
@@ -630,15 +634,19 @@ describe("予約・取消の API（テスト用 DB）", () => {
 
 		test("同じ枠に重なる閉じる予定が2つあれば、1つを消しても予約できない", async () => {
 			const slotIds = await insertThreeSlots();
-			const author = await signInWithProfile("teacher");
+			// ログインと予定の作成を順に待つと、CI（テスト用 DB を6ファイルで同時に使う）で既定の 5 秒を超えるため、同時に送る。
+			// ログインは毎回別のアドレスと別の認証で行うため、同時に送ってもぶつからない
+			const [author, { cookie }] = await Promise.all([
+				signInWithProfile("teacher"),
+				signInWithProfile(),
+				insertClosingEvent(),
+			]);
 			const dayEventId = await insertDayEvent({
 				date: FUTURE_DAY,
 				authorId: author.userId,
 				...CLOSING,
 				isClosingSlots: true,
 			});
-			await insertClosingEvent();
-			const { cookie } = await signInWithProfile();
 
 			const deleteRes = await sendDayEventRequest(
 				"DELETE",
@@ -656,14 +664,18 @@ describe("予約・取消の API（テスト用 DB）", () => {
 
 		test("閉じる予定を閉じない予定に変えると、その枠に予約できる", async () => {
 			const slotIds = await insertThreeSlots();
-			const author = await signInWithProfile("teacher");
+			// ログインと予定の作成を順に待つと、CI（テスト用 DB を6ファイルで同時に使う）で既定の 5 秒を超えるため、同時に送る。
+			// ログインは毎回別のアドレスと別の認証で行うため、同時に送ってもぶつからない
+			const [author, { cookie }] = await Promise.all([
+				signInWithProfile("teacher"),
+				signInWithProfile(),
+			]);
 			const dayEventId = await insertDayEvent({
 				date: FUTURE_DAY,
 				authorId: author.userId,
 				...CLOSING,
 				isClosingSlots: true,
 			});
-			const { cookie } = await signInWithProfile();
 
 			const patchRes = await sendDayEventRequest(
 				"PATCH",
