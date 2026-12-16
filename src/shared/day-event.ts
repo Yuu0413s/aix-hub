@@ -34,6 +34,18 @@ function compareByTime(a: TimeRange, b: TimeRange) {
 	return 0;
 }
 
+// 枠に重なる、枠を閉じる予定（Issue #60）を開始時刻の順で返す。日別の表で、閉じた枠にどの予定で閉じたかを出すために使う。
+// 重なりの判定は API の SQL（services/reservation.ts の isSlotClosedByEvent）と同じ不等号の isSlotOverlappingEvent を使う
+export function closingEventsOfSlot<
+	E extends TimeRange & { isClosingSlots: boolean },
+>(slot: TimeRange, events: readonly E[]): E[] {
+	return events
+		.filter(
+			(event) => event.isClosingSlots && isSlotOverlappingEvent(slot, event),
+		)
+		.sort(compareByTime);
+}
+
 // 日別の表の「予定」の列のセルを、slots（表の行の順）と同じ長さで作る。
 // セルを置く行には { rowSpan, events }、上のセルにまとめられた行には null を入れる。どの枠にも重ならない予定は outsideEvents に分ける。
 // 範囲（重なる枠の添字の最初〜最後）が重なる予定どうしは1つのセルにまとめる。

@@ -33,9 +33,12 @@ function periodRowSpans(slots: DaySlot[]): number[] {
 	return spans;
 }
 
-// 予約者の表示名。日別の表・確認ダイアログ・今日の予約者・枠の編集で、同じ出し方にするためここにまとめる。
-// ゲスト（ログインできない人）は学年が無いため、学年の位置に「ゲスト」と出して学生と見分けられるようにする
-export function reserverName(reservation: Reservation) {
+// 予約者の表示名。日別の表・確認ダイアログ・今日の予約者・枠の編集・枠を閉じる予定の確認の一覧で、同じ出し方にするためここにまとめる。
+// ゲスト（ログインできない人）は学年が無いため、学年の位置に「ゲスト」と出して学生と見分けられるようにする。
+// 引数は名前に使う3項目だけにする（予定の確認の一覧は 409 の本文から作り、isCancelable などを持たないため）
+export function reserverName(
+	reservation: Pick<Reservation, "guestName" | "displayName" | "grade">,
+) {
 	if (reservation.guestName !== null) {
 		return `${reservation.guestName}(ゲスト)`;
 	}
@@ -46,15 +49,29 @@ export function reserverName(reservation: Reservation) {
 	);
 }
 
-function reserverLabel(slot: DaySlot, isClosed: boolean) {
+// closingEvents は、枠に重なる、枠を閉じる予定（shared/day-event.ts の closingEventsOfSlot）
+function reserverLabel(
+	slot: DaySlot,
+	isClosed: boolean,
+	closingEvents: readonly DayEvent[],
+) {
+	// 休憩・先生からの共有・なし は、もともと予約できないため、閉じる予定と重なっても種類の名前のまま出す（2026-12-15, Issue #60 で決定）
 	if (slot.kind !== "presentation") {
 		return SLOT_KIND_LABELS[slot.kind];
 	}
+	// 閉じる前からあった予約（管理者の枠の編集で閉じる時間帯に入った場合など）は消さないため、いつもどおり予約者名を出す
 	if (slot.reservation) {
 		return reserverName(slot.reservation);
 	}
 	// 休講日は予約できないため、「空き」とは出さない
-	return isClosed ? "—" : "空き";
+	if (isClosed) {
+		return "—";
+	}
+	// どの予定で予約できないのかを、予定のタイトルで示す
+	if (closingEvents.length > 0) {
+		return `予約不可（${closingEvents.map((event) => event.title).join("・")}）`;
+	}
+	return "空き";
 }
 
 // 空き枠のボタンの読み上げの文。押したあとに何が起きるかを、できる操作に合わせて伝える
@@ -70,21 +87,32 @@ function reserveButtonAriaLabel(slot: DaySlot) {
 
 const CELL_BUTTON_CLASS = `w-full text-left ${TEXT_LINK_CLASS}`;
 
+function eventCellBackground(events: readonly DayEvent[]) {
+	if (events.length === 0) {
+		return "";
+	}
+	return events.some((event) => event.isClosingSlots)
+		? "bg-surface-muted"
+		: "bg-accent-muted";
+}
+
 // 予約者のセルの中身。押せるかどうかは API が返す isReservable / isGuestReservable / isCancelable で決める
 // （予約できる条件を画面でも書くと、API と食い違ったときに「押せるのに 409 になる」ため）
 function ReserverCell({
 	slot,
 	isClosed,
+	closingEvents,
 	onReserve,
 	onCancel,
 }: {
 	slot: DaySlot;
 	isClosed: boolean;
+	closingEvents: readonly DayEvent[];
 	onReserve: (slot: DaySlot) => void;
 	onCancel: (slot: DaySlot, reservation: Reservation) => void;
 }) {
 	const { reservation } = slot;
-	const label = reserverLabel(slot, isClosed);
+	const label = reserverLabel(slot, isClosed, closingEvents);
 	// 自分の予約とゲストのどちらができるかは呼び出し側（routes/day.tsx）が分ける。ここでは押せるかと読み上げの文だけを決める
 	if (slot.isReservable || slot.isGuestReservable) {
 		return (
@@ -119,6 +147,7 @@ function ReserverCell({
 export function DaySlotTable({
 	slots,
 	eventCells,
+	closingEventsBySlot,
 	isClosed,
 	onReserve,
 	onCancel,
@@ -128,6 +157,8 @@ export function DaySlotTable({
 	// slots と同じ並び・同じ長さの、予定のセル（buildEventCells の cells）。
 	// 「枠の外の予定」と同じ1回の計算の結果を渡し、表にも枠の外にも出ない予定ができないようにする
 	eventCells: (EventCell<DayEvent> | null)[];
+	// slots と同じ並び・同じ長さの、枠ごとの閉じる予定（closingEventsOfSlot）。予定のセルと同じく呼び出し側で1回計算する
+	closingEventsBySlot: DayEvent[][];
 	isClosed: boolean;
 	onReserve: (slot: DaySlot) => void;
 	onCancel: (slot: DaySlot, reservation: Reservation) => void;
@@ -170,6 +201,10 @@ export function DaySlotTable({
 					const rowSpan = rowSpans[index] ?? 0;
 					const isPresentation = slot.kind === "presentation";
 					const isFree = isPresentation && slot.reservation === null;
+					const closingEvents = closingEventsBySlot[index] ?? [];
+					// 閉じた空き枠は、休憩などと同じく予約できない枠の見た目にする
+					const isFreeClosedByEvent =
+						isFree && !isClosed && closingEvents.length > 0;
 					const timeCellClass = `border border-line px-1 py-1 text-center tabular-nums ${isPresentation ? "" : "bg-surface-muted"}`;
 					// 上の行のセルにまとめられた行は null（その行には予定のセルを置かない）
 					const eventCell = eventCells[index];
@@ -187,11 +222,12 @@ export function DaySlotTable({
 							<td className={timeCellClass}>{slot.startTime}</td>
 							<td className={timeCellClass}>{slot.endTime}</td>
 							<td
-								className={`border border-line px-2 py-1 break-words ${isPresentation ? "" : "bg-surface-muted text-fg-muted"} ${isFree ? "text-fg-muted" : ""}`}
+								className={`border border-line px-2 py-1 break-words ${isPresentation && !isFreeClosedByEvent ? "" : "bg-surface-muted text-fg-muted"} ${isFree ? "text-fg-muted" : ""}`}
 							>
 								<ReserverCell
 									slot={slot}
 									isClosed={isClosed}
+									closingEvents={closingEvents}
 									onReserve={onReserve}
 									onCancel={onCancel}
 								/>
@@ -199,8 +235,9 @@ export function DaySlotTable({
 							{eventCell && (
 								<td
 									rowSpan={eventCell.rowSpan}
-									// 予定のあるセルだけ薄い青にし、どの枠からどの枠までの予定かをひと目で分かるようにする
-									className={`border border-line px-2 py-1 align-top ${eventCell.events.length > 0 ? "bg-accent-muted" : ""}`}
+									// 予定のあるセルだけ色を付け、どの枠からどの枠までの予定かをひと目で分かるようにする。
+									// 枠を閉じる予定を含むセルは、休憩などの予約できない枠と同じ薄いグレーにし、閉じない予定だけのセルは薄い青にする
+									className={`border border-line px-2 py-1 align-top ${eventCellBackground(eventCell.events)}`}
 								>
 									<div className="divide-y divide-line">
 										{eventCell.events.map((event) => (

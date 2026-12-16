@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	buildEventCells,
+	closingEventsOfSlot,
 	dayEventInputProblem,
 	dayEventTimeOptions,
 	isSlotOverlappingEvent,
@@ -64,6 +65,46 @@ describe("isSlotOverlappingEvent", () => {
 				eventTime("13:00", "15:00"),
 			),
 		).toBe(true);
+	});
+});
+
+// 枠を閉じるかを持つ予定。どれが返ったかを見分けられるよう名前を付ける
+function closingEvent(
+	name: string,
+	startTime: string,
+	endTime: string,
+	isClosingSlots = true,
+) {
+	return { name, startTime, endTime, isClosingSlots };
+}
+
+describe("closingEventsOfSlot", () => {
+	test("枠に重なる閉じる予定だけを返し、重なっていても閉じない予定は返さない", () => {
+		const closingEvents = closingEventsOfSlot(slot("13:30", "13:50"), [
+			closingEvent("閉じる", "13:30", "14:00"),
+			closingEvent("閉じない", "13:30", "14:00", false),
+		]);
+
+		expect(closingEvents.map(({ name }) => name)).toEqual(["閉じる"]);
+	});
+
+	test("境目が接しているだけの閉じる予定は返さない", () => {
+		const closingEvents = closingEventsOfSlot(slot("13:30", "13:50"), [
+			closingEvent("前", "13:00", "13:30"),
+			closingEvent("後ろ", "13:50", "14:10"),
+		]);
+
+		expect(closingEvents).toEqual([]);
+	});
+
+	test("重なる閉じる予定が2つあれば、開始時刻の順に両方返す", () => {
+		// 並び順を確かめるため、開始時刻の順ではなく渡す
+		const closingEvents = closingEventsOfSlot(slot("13:30", "13:50"), [
+			closingEvent("遅い", "13:40", "14:00"),
+			closingEvent("早い", "13:00", "13:40"),
+		]);
+
+		expect(closingEvents.map(({ name }) => name)).toEqual(["早い", "遅い"]);
 	});
 });
 

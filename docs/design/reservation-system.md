@@ -71,7 +71,7 @@
 | 2 | トップ：月カレンダー ＋ 今週の全体連絡 | 全員 |
 | 3 | 日別の枠の表（スプシ風）→ 空き枠をクリック → 「予約しますか？」→ はい で確定 | student / admin |
 | 3-2 | 日別の枠の表の空き枠に、ゲスト（ログインできない人）の名前を入れて予約する・ゲストの予約を取り消す | teacher / admin |
-| 3-3 | 日別の表の時間帯に予定（タイトル・メモ）を入れる・編集・削除する（本人の分。admin は全員分）。予定は全員が見られる | teacher / admin |
+| 3-3 | 日別の表の時間帯に予定（タイトル・メモ）を入れる・編集・削除する（本人の分。admin は全員分）。予定は全員が見られる。予定ごとに、重なる枠を閉じる（予約できなくする）かを選べる（#60） | teacher / admin |
 | 4 | 自分の予約の確認・取消（マイページ / 日別の表の自分の名前から） | student / admin |
 | 5 | マイページ：予約一覧・発表回数・表示名の変更（学年は変更不可）・カレンダーの週の始まりの選択。teacher / admin は今日（または次の開催日）の予約者も見る | 全員 |
 | 6 | 全体連絡の作成・編集・削除（本人の分。admin は全員分） | teacher / admin |
@@ -139,7 +139,7 @@
   - 夜の処理で、ほかの予約と同じく「済」にする。発表回数は `userId` のある予約だけを数えるため、ゲストは誰の回数にも入らない
   - 休止・枠の種類の変更では、ほかの予約と同じく消す
   - 役割を teacher に変えたときに消すのはその人の開始前の予約だけで、ゲストの予約は消さない
-  - 予約できない枠（発表以外・休止日・開始後）への予約は `409 SLOT_NOT_RESERVABLE`、埋まっている枠は `409 SLOT_TAKEN`、本人が取り消せない予約は `409 RESERVATION_NOT_CANCELABLE`
+  - 予約できない枠（発表以外・休止日・開始後・枠を閉じる予定と重なる枠）への予約は `409 SLOT_NOT_RESERVABLE`、埋まっている枠は `409 SLOT_TAKEN`、本人が取り消せない予約は `409 RESERVATION_NOT_CANCELABLE`
 - 日別の表の予定（2026-12-14, Issue #59 で決定）
   - teacher / admin が、開催日（今日（日本時間）以降で休止でない日）の時間帯に、タイトル（1〜50文字。改行や見えない文字は使えない）とメモ（任意・500文字まで。改行とタブは使える。空欄は null）を入れる。文字数は絵文字1つ = 1文字で、前後の空白を除いて数える
   - 予定は開催日の行（`seminarDays`）に紐づける。開催日の行が無い日（4週より先）には入れられない（`404 SEMINAR_DAY_NOT_FOUND`）。休止日は `409 SEMINAR_DAY_CLOSED`、今日より前は `409 SEMINAR_DAY_PAST`
@@ -152,6 +152,17 @@
   - どの枠にも重ならない予定（枠の時刻を変えたあとや、枠の無い日）は、表の上に「枠の外の予定」として出す
   - 入力欄は全体連絡と同じく、表の上に開く（`<dialog>` は使わない。表の時刻を見ながら選べるように）。削除は確認ダイアログを通す
   - マイページの「今日の予約者」には予定を出さない（`GET /api/days/next` は予定も返すが、画面は変えない）
+- 枠を閉じる予定（2026-12-15, Issue #60 で決定）
+  - 予定ごとに「枠を閉じる」（`isClosingSlots`）を選べる。閉じる予定と時間帯が重なる枠（重なりの決まりは上の「予定」の列と同じ。境目が接しているだけの枠は閉じない）は、新しい予約・ゲストの予約を受け付けない（`409 SLOT_NOT_RESERVABLE`）。閉じない予定は表示だけで、重なる枠は予約できるまま
+  - 枠の行は書き換えず、予約のたびに「閉じる予定と重なるか」で決める。予定を消す・「閉じない」に変える・時間帯を変えると、何もしなくても枠が元に戻る。ほかの閉じる予定でも重なっている枠は閉じたまま
+  - 画面で新しく入れるときは、初めから「閉じる」を選んでおく（予定を入れた時間帯は 1on1 を受けられないことが多いため）。#59 で入れた予定は「閉じない」として扱う（DB の既定値は false）
+  - 閉じる予定を入れる（時間帯を広げる、「閉じない」から変えるときも）と、重なる枠に予約（ゲストを含む）があれば、サーバーが `409 DAY_EVENT_RESERVATION_CONFLICT` と予約の一覧（`error.reservations`）を返し、何も変えない。画面は一覧（予約者名と枠の時刻）を確認ダイアログに出し、了承されたら一覧の id を `cancelReservationIds` に入れて送り直す。サーバーは、今の予約がすべて送られた id に含まれるときだけ、予約の取消と予定の保存を1つのトランザクションで行う。確認のあとに新しい予約が入っていれば、新しい一覧を付けてもう一度 `409` を返す
+  - 重なる枠に、開始時刻を過ぎた予約か実施済み（`done`）の予約があれば、閉じる予定を入れられない（`409 DAY_EVENT_RESERVATION_STARTED`。発表済みの予約を消すと発表回数が減るため。休止と同じ考え方）
+  - 「閉じる」で保存できるのは、今の役割が teacher / admin の人だけ（役割が student に変わった作成者は `403`。「閉じない」のままの編集と削除はできる）
+  - 管理者が枠の時刻を編集して、予約のある枠が閉じる時間帯に入っても、その予約は消さない（閉じるのは新しい予約を受け付けないことだけ）。表ではいつもどおり予約者名を出す
+  - 日別の表では、閉じる予定に「枠を閉じる」と出し、閉じる予定を含む予定のセルを薄いグレー（予約できない枠と同じ色）にする。閉じた空き枠の予約者のセルには「予約不可（予定のタイトル）」と出す。休憩・先生からの共有・なし の枠は、今のまま種類の名前を出す。どの枠が閉じたかは画面が `src/shared/day-event.ts` の `closingEventsOfSlot` で決め、予約のボタンを出すかは API の `isReservable` / `isGuestReservable` で決める
+  - 月のカレンダーの空き枠の数から、閉じた枠を除く
+  - 同時実行: 予約の batch は最初に開催日の行を `FOR SHARE` でロックし、閉じる予定の保存の batch は開催日と枠の行を `FOR UPDATE` でロックしてから、取消 → 保存の順に送る。どちらが先でも、閉じた枠に予約が残らず、予約だけが消えることもない（取消と保存の間に予約の取消が入っても、保存の条件を「閉じる時間帯に予約が残っていない」にして、了承した予約を残したまま閉じない）
 - マイページ（2026-10-29, Issue #8 で決定）
   - 予約一覧は「予約中」（日付の近い順）と「実施済み」（新しい順）に分ける
   - 開始時刻を過ぎた予約は、「済」になる前（当日、Cron の実行前）でも「実施済み」に入れる。発表回数は `done` の件数のため、反映は翌日になることを画面に添える（2026-10-29, Issue #8 のレビューで決定）
@@ -276,7 +287,7 @@ users ──< reservations >── slots >── seminarDays
 | `slots` | `period`（3〜6）、開始・終了時刻、`kind`。UNIQUE(seminarDayId, startTime)、CHECK(`startTime < endTime`) |
 | `reservations` | `slotId` UNIQUE で二重予約を防ぐ。取消は物理削除。`status`（reserved / done）。ゲストの予約は `userId` が NULL で、`guestName`（名前）と `createdById`（入れた人）を持つ。CHECK で `userId` と `guestName` のどちらか一方だけ、`guestName` と `createdById` は両方あるか両方無いか |
 | `announcements` | 日付（`date`、金曜だけ。開催日の行には紐づけない）・書いた人（`authorId`）・本文（`body`）・表示期間（`displayFrom` / `displayUntil`、任意）。CHECK(`displayFrom <= displayUntil`)、CHECK(`date` が金曜) |
-| `dayEvents` | 日別の表の予定。開催日の行（`seminarDayId`）・開始と終了の時刻・タイトル・メモ（任意）・入れた人（`authorId`）。CHECK(`startTime < endTime`) |
+| `dayEvents` | 日別の表の予定。開催日の行（`seminarDayId`）・開始と終了の時刻・タイトル・メモ（任意）・重なる枠を閉じるか（`isClosingSlots`、既定 false。#60）・入れた人（`authorId`）。CHECK(`startTime < endTime`) |
 | `gradePromotions` | 学年更新の記録。`academicYear` UNIQUE で二重実行を防ぐ |
 
 - 発表回数は列に持たず、`done` の予約の件数で出す
@@ -291,18 +302,18 @@ users ──< reservations >── slots >── seminarDays
 | POST | `/api/me/profile` | ログイン済 | 初回のプロフィール登録（表示名・学年）。学年が要る人（student と `@stu.` の admin）が `grade: null` を送る、または学年を持たない人（teacher と `@ds.` の admin）が学年を送ると `400`（`409` にしない理由は「2. ユーザー」）。登録済みなら `409` |
 | PATCH | `/api/me/profile` | ログイン済 | 表示名の変更（学年を含むと `400`）。未登録なら `409` |
 | GET | `/api/me/reservations` | ログイン済 | 自分の予約一覧 ＋ 発表回数 |
-| GET | `/api/days?month=YYYY-MM` | ログイン済 | 月内の開催日・状態・休止理由・空き枠の数 |
+| GET | `/api/days?month=YYYY-MM` | ログイン済 | 月内の開催日・状態・休止理由・空き枠の数（枠を閉じる予定と重なる枠は数えない） |
 | GET | `/api/days/next` | ログイン済 | 今日（Asia/Tokyo）以降で一番近い開催日（休止日も含む）の枠と予約者名・予定。形は `/api/days/:date` と同じ。開催日が無ければ `200` で `{ day: null, slots: [], events: [] }` |
-| GET | `/api/days/:date` | ログイン済 | その日の枠と予約者名（休止日も枠を返す）。ログイン中の人が予約できるか（`isReservable`）・ゲストを入れられるか（`isGuestReservable`）・取り消せるかも返す。ゲストの予約は `guestName` を返し、表示名・学年は `null`。その日の予定（`events`。開始時刻の順で、編集できるか `isEditable`・削除できるか `isDeletable` つき）と、予定を入れられるか（`day.isEventCreatable`）も返す。開催日でなければ `404` |
-| POST | `/api/slots/:slotId/reservations` | student / admin | 予約。埋まっている・予約できない枠なら `409`。処理の途中で teacher に変わったときも `403` |
+| GET | `/api/days/:date` | ログイン済 | その日の枠と予約者名（休止日も枠を返す）。ログイン中の人が予約できるか（`isReservable`）・ゲストを入れられるか（`isGuestReservable`）・取り消せるかも返す。ゲストの予約は `guestName` を返し、表示名・学年は `null`。その日の予定（`events`。開始時刻の順で、枠を閉じる予定か `isClosingSlots`・編集できるか `isEditable`・削除できるか `isDeletable` つき）と、予定を入れられるか（`day.isEventCreatable`）も返す。開催日でなければ `404` |
+| POST | `/api/slots/:slotId/reservations` | student / admin | 予約。埋まっている・予約できない枠（枠を閉じる予定と重なる枠を含む）なら `409`。処理の途中で teacher に変わったときも `403` |
 | POST | `/api/slots/:slotId/guest-reservations` | teacher / admin | ゲストの予約（本文 `{ guestName }`）。名前が空・21文字以上・改行などは `400`、埋まっている・予約できない枠なら `409`、枠が無ければ `404` |
 | DELETE | `/api/reservations/:id` | 本人 / teacher（ゲストの予約だけ）/ admin | 取消。本人でも開始後・「済」なら `409`。teacher と admin はゲストの予約をいつでも取り消せる |
 | GET | `/api/announcements?current` | ログイン済 | 表示期間中の全体連絡 |
 | GET | `/api/announcements/upcoming` | ログイン済 | 編集できる、表示前の全体連絡（teacher は自分の分、admin は全員分） |
 | POST | `/api/announcements` | teacher / admin | 全体連絡の作成。金曜でない日付なら `400 VALIDATION_ERROR`（開催日の行が無い金曜でも作れる） |
 | PATCH / DELETE | `/api/announcements/:id` | 書いた本人 / admin | 編集・削除。他人の連絡なら `403`、連絡が無ければ `404 ANNOUNCEMENT_NOT_FOUND`、（PATCH で）金曜でない日付なら `400 VALIDATION_ERROR` |
-| POST | `/api/day-events` | teacher / admin | 予定の作成（本文 `{ date, startTime, endTime, title, memo }`）。開始 ≧ 終了・タイトルが空や51文字以上・メモが501文字以上などは `400`、今日より前は `409 SEMINAR_DAY_PAST`、開催日の行が無ければ `404 SEMINAR_DAY_NOT_FOUND`、休止日は `409 SEMINAR_DAY_CLOSED` |
-| PATCH / DELETE | `/api/day-events/:id` | 入れた本人 / admin | 編集（本文 `{ startTime, endTime, title, memo }`。`date` を含むと `400`）・削除。予定が無ければ `404 DAY_EVENT_NOT_FOUND`、他人の予定なら `403`、（PATCH で）今日より前は `409 SEMINAR_DAY_PAST`、休止日は `409 SEMINAR_DAY_CLOSED` |
+| POST | `/api/day-events` | teacher / admin | 予定の作成（本文 `{ date, startTime, endTime, title, memo, isClosingSlots, cancelReservationIds? }`）。成功すると `{ id, cancelledReservationCount }`（取り消した予約の数）。開始 ≧ 終了・タイトルが空や51文字以上・メモが501文字以上・`isClosingSlots` が無い・閉じないのに `cancelReservationIds` がある・id が101個以上などは `400`、今日より前は `409 SEMINAR_DAY_PAST`、開催日の行が無ければ `404 SEMINAR_DAY_NOT_FOUND`、休止日は `409 SEMINAR_DAY_CLOSED`。閉じる予定で、重なる枠に了承していない予約があれば `409 DAY_EVENT_RESERVATION_CONFLICT`（`error.reservations` に予約の一覧）、開始後・実施済みの予約があれば `409 DAY_EVENT_RESERVATION_STARTED` |
+| PATCH / DELETE | `/api/day-events/:id` | 入れた本人 / admin | 編集（本文 `{ startTime, endTime, title, memo, isClosingSlots, cancelReservationIds? }`。`date` を含むと `400`。成功すると `{ id, cancelledReservationCount }`）・削除。予定が無ければ `404 DAY_EVENT_NOT_FOUND`、他人の予定・今の役割が teacher / admin でない人の「閉じる」での編集なら `403`、（PATCH で）今日より前は `409 SEMINAR_DAY_PAST`、休止日は `409 SEMINAR_DAY_CLOSED`、閉じる予定では作成と同じ2つの `409` |
 | GET | `/api/stats/presentations` | teacher / admin | 全員の発表回数 |
 | GET | `/api/admin/grade-promotions` | admin | 今の年度の実行状況（年度・実行できる期間か・実行済みの情報）と対象者の一覧 |
 | POST | `/api/admin/grade-promotions` | admin | 学年更新（卒業する人の開始前の予約を削除）。4月以外は `409 GRADE_PROMOTION_NOT_OPEN`、同じ年度は `409 GRADE_PROMOTION_ALREADY_EXECUTED`、進路の抜けは `409 GRADE_PROMOTION_PATH_REQUIRED`、在籍中の admin が0人になるなら `409 LAST_ADMIN` |
@@ -350,7 +361,7 @@ users ──< reservations >── slots >── seminarDays
 │   │   │   ├── user.ts              管理者向けの利用者一覧と役割の変更（最後の admin の保護、teacher にしたら学年と開始前の予約を削除）
 │   │   │   ├── grade-promotion.ts   学年更新の状況の取得と実行（4月の間だけ、1年度に1回。卒業する人の開始前の予約を削除）
 │   │   │   ├── announcement.ts      全体連絡の作成・編集・削除と、編集できるか／表示中か／表示前かの SQL の条件
-│   │   │   └── day-event.ts         日別の表の予定の作成・編集・削除と、編集できるか／削除できるかの SQL の条件
+│   │   │   └── day-event.ts         日別の表の予定の作成・編集・削除と、編集できるか／削除できるかの SQL の条件。閉じる予定の保存（行ロック → 予約の取消 → 保存の batch）
 │   │   ├── cron.ts                  Cron の処理（開催日の作成と予約の「済」への更新を別々に動かす。失敗したら秘密情報を伏せてログに出し、中身のない Error を投げ直す）
 │   │   └── db/
 │   │       ├── schema.ts
@@ -380,7 +391,7 @@ users ──< reservations >── slots >── seminarDays
 │   │       ├── admin-tabs.ts        管理画面のタブの一覧（管理画面と admin のマイページで共有）
 │   │       ├── announcement-error.ts 全体連絡の作成・編集・削除の失敗の文言
 │   │       ├── auth-client.ts       better-auth クライアント・ログイン確認の loader・自分の情報（useMe）
-│   │       ├── day-event-error.ts   日別の表の予定の作成・編集・削除の失敗の文言
+│   │       ├── day-event-error.ts   日別の表の予定の作成・編集・削除の失敗の文言と、枠を閉じるときに取り消す予約の一覧の読み取り
 │   │       ├── day-query.ts         その日の枠の取得（日別の表と枠の編集で共有）
 │   │       ├── format-date.ts       日付・月の表示（3月5日（金）・2032年3月）
 │   │       ├── month-days-query.ts  月の開催日の取得（カレンダーと、連絡の日付のカレンダーの休講の印で共有）
@@ -393,7 +404,7 @@ users ──< reservations >── slots >── seminarDays
 │       ├── user-role.ts             役割の一覧と表示名（DB の enum もここから作る）、予約できる役割（RESERVER_ROLES）・ゲストを入れられる役割（GUEST_RESERVER_ROLES）・予定を入れられる役割（DAY_EVENT_WRITER_ROLES）
 │       ├── profile.ts               表示名とゲストの名前の上限・文字数の数え方（全体連絡の本文でも使う。画面でも使うため zod と分ける）、登録時に学年が要るか
 │       ├── announcement.ts          全体連絡の本文の上限・開始日が空のときに表示を始める日・入力欄で送る前に止める理由・日付のカレンダーで選べる月と日（画面でも使うため zod と分ける）
-│       ├── day-event.ts             日別の表の予定のタイトル・メモの上限、枠と予定が重なるかの判定・表のセルへのまとめ方・時刻の選択肢・入力欄で送る前に止める理由（画面でも使うため zod と分ける）
+│       ├── day-event.ts             日別の表の予定のタイトル・メモの上限、枠と予定が重なるかの判定・枠に重なる閉じる予定・表のセルへのまとめ方・時刻の選択肢・入力欄で送る前に止める理由（画面でも使うため zod と分ける）
 │       ├── seminar-day.ts           休止理由の上限（画面でも使うため zod と分ける）
 │       ├── academic-calendar.ts     学年暦のファイルの上限・形式、一度に休止にできる日数、候補の種類（画面でも使うため zod と分ける）
 │       ├── api-errors.ts            エラーレスポンスの code の一覧

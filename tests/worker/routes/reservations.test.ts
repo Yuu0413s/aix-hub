@@ -76,6 +76,7 @@ describe("予約・取消の API（テスト用 DB）", () => {
 		findReservationsBySlot,
 		findGuestReservationsBySlot,
 		isReservationExisting,
+		insertDayEvent,
 		signInWithProfile,
 	} = testData(testUsers);
 	let currentTimeSpy: Mock<typeof clock.currentTime>;
@@ -497,6 +498,212 @@ describe("予約・取消の API（テスト用 DB）", () => {
 			expect(res.status).toBe(404);
 			expect(await res.json()).toMatchObject({
 				error: { code: "SLOT_NOT_FOUND" },
+			});
+		});
+	});
+
+	// 枠を閉じる予定（Issue #60）。枠は 13:00 から 10 分ずつ3つ（insertDay の kinds）。
+	// 予定は 13:10〜13:20 にし、2つ目の枠に重なり、1つ目（〜13:10）と3つ目（13:20〜）には境目で接するだけにする
+	describe("枠を閉じる予定と重なる枠への予約", () => {
+		const CLOSING = { startTime: "13:10", endTime: "13:20" };
+
+		async function insertThreeSlots(status: "open" | "closed" = "open") {
+			return insertDay(FUTURE_DAY, {
+				kinds: ["presentation", "presentation", "presentation"],
+				status,
+			});
+		}
+
+		async function insertClosingEvent(isClosingSlots = true) {
+			const authorId = await insertUser("森谷", null, "teacher");
+			return insertDayEvent({
+				date: FUTURE_DAY,
+				authorId,
+				...CLOSING,
+				isClosingSlots,
+			});
+		}
+
+		// 予定の作成者として予定の API を呼ぶ（予定を消す・閉じない予定に変えると枠が戻ることを確かめるため）
+		function sendDayEventRequest(
+			method: "PATCH" | "DELETE",
+			dayEventId: string,
+			cookie: string,
+			body?: unknown,
+		) {
+			return app.request(
+				`/api/day-events/${dayEventId}`,
+				{
+					method,
+					headers: {
+						origin: SAME_ORIGIN,
+						cookie,
+						...(body === undefined
+							? {}
+							: { "content-type": "application/json" }),
+					},
+					body: body === undefined ? undefined : JSON.stringify(body),
+				},
+				testEnv(),
+			);
+		}
+
+		test("閉じる予定と重なる枠への予約は、409 と SLOT_NOT_RESERVABLE を返し、予約は作られない", async () => {
+			const slotIds = await insertThreeSlots();
+			await insertClosingEvent();
+			const { cookie } = await signInWithProfile();
+
+			const res = await postReservation(idAt(slotIds, 1), cookie);
+
+			expect(res.status).toBe(409);
+			expect(await res.json()).toMatchObject({
+				error: { code: "SLOT_NOT_RESERVABLE" },
+			});
+			expect(await findReservationsBySlot(idAt(slotIds, 1))).toEqual([]);
+		});
+
+		test("閉じる予定と重なる枠へのゲストの予約も、409 と SLOT_NOT_RESERVABLE を返し、予約は作られない", async () => {
+			const slotIds = await insertThreeSlots();
+			await insertClosingEvent();
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await postGuestReservation(
+				idAt(slotIds, 1),
+				{ guestName: "山田" },
+				cookie,
+			);
+
+			expect(res.status).toBe(409);
+			expect(await res.json()).toMatchObject({
+				error: { code: "SLOT_NOT_RESERVABLE" },
+			});
+			expect(await findReservationsBySlot(idAt(slotIds, 1))).toEqual([]);
+		});
+
+		test("閉じない予定と重なる枠には予約できる", async () => {
+			const slotIds = await insertThreeSlots();
+			await insertClosingEvent(false);
+			const { cookie } = await signInWithProfile();
+
+			const res = await postReservation(idAt(slotIds, 1), cookie);
+
+			expect(res.status).toBe(200);
+		});
+
+		test.each([
+			["前", 0],
+			["後ろ", 2],
+		] as const)(
+			"閉じる予定と境目が接しているだけの%sの枠には予約できる",
+			async (_, index) => {
+				const slotIds = await insertThreeSlots();
+				await insertClosingEvent();
+				const { cookie } = await signInWithProfile();
+
+				const res = await postReservation(idAt(slotIds, index), cookie);
+
+				expect(res.status).toBe(200);
+			},
+		);
+
+		test("閉じる予定を消すと、その枠に予約できる", async () => {
+			const slotIds = await insertThreeSlots();
+			// ログインと予定の作成を順に待つと、CI（テスト用 DB を6ファイルで同時に使う）で既定の 5 秒を超えるため、同時に送る。
+			// ログインは毎回別のアドレスと別の認証で行うため、同時に送ってもぶつからない
+			const [author, { cookie }] = await Promise.all([
+				signInWithProfile("teacher"),
+				signInWithProfile(),
+			]);
+			const dayEventId = await insertDayEvent({
+				date: FUTURE_DAY,
+				authorId: author.userId,
+				...CLOSING,
+				isClosingSlots: true,
+			});
+
+			const deleteRes = await sendDayEventRequest(
+				"DELETE",
+				dayEventId,
+				author.cookie,
+			);
+			const res = await postReservation(idAt(slotIds, 1), cookie);
+
+			expect(deleteRes.status).toBe(200);
+			expect(res.status).toBe(200);
+		});
+
+		test("同じ枠に重なる閉じる予定が2つあれば、1つを消しても予約できない", async () => {
+			const slotIds = await insertThreeSlots();
+			// ログインと予定の作成を順に待つと、CI（テスト用 DB を6ファイルで同時に使う）で既定の 5 秒を超えるため、同時に送る。
+			// ログインは毎回別のアドレスと別の認証で行うため、同時に送ってもぶつからない
+			const [author, { cookie }] = await Promise.all([
+				signInWithProfile("teacher"),
+				signInWithProfile(),
+				insertClosingEvent(),
+			]);
+			const dayEventId = await insertDayEvent({
+				date: FUTURE_DAY,
+				authorId: author.userId,
+				...CLOSING,
+				isClosingSlots: true,
+			});
+
+			const deleteRes = await sendDayEventRequest(
+				"DELETE",
+				dayEventId,
+				author.cookie,
+			);
+			const res = await postReservation(idAt(slotIds, 1), cookie);
+
+			expect(deleteRes.status).toBe(200);
+			expect(res.status).toBe(409);
+			expect(await res.json()).toMatchObject({
+				error: { code: "SLOT_NOT_RESERVABLE" },
+			});
+		});
+
+		test("閉じる予定を閉じない予定に変えると、その枠に予約できる", async () => {
+			const slotIds = await insertThreeSlots();
+			// ログインと予定の作成を順に待つと、CI（テスト用 DB を6ファイルで同時に使う）で既定の 5 秒を超えるため、同時に送る。
+			// ログインは毎回別のアドレスと別の認証で行うため、同時に送ってもぶつからない
+			const [author, { cookie }] = await Promise.all([
+				signInWithProfile("teacher"),
+				signInWithProfile(),
+			]);
+			const dayEventId = await insertDayEvent({
+				date: FUTURE_DAY,
+				authorId: author.userId,
+				...CLOSING,
+				isClosingSlots: true,
+			});
+
+			const patchRes = await sendDayEventRequest(
+				"PATCH",
+				dayEventId,
+				author.cookie,
+				{
+					...CLOSING,
+					title: "研究室会議",
+					memo: "",
+					isClosingSlots: false,
+				},
+			);
+			const res = await postReservation(idAt(slotIds, 1), cookie);
+
+			expect(patchRes.status).toBe(200);
+			expect(res.status).toBe(200);
+		});
+
+		test("休止日の枠は、閉じる予定と重なっていても今までどおり SLOT_NOT_RESERVABLE を返す", async () => {
+			const slotIds = await insertThreeSlots("closed");
+			await insertClosingEvent();
+			const { cookie } = await signInWithProfile();
+
+			const res = await postReservation(idAt(slotIds, 1), cookie);
+
+			expect(res.status).toBe(409);
+			expect(await res.json()).toMatchObject({
+				error: { code: "SLOT_NOT_RESERVABLE" },
 			});
 		});
 	});

@@ -13,7 +13,7 @@ import { createId } from "../../../src/worker/db/id";
 import { dayEvents, users } from "../../../src/worker/db/schema";
 import { app } from "../../../src/worker/index";
 import { testEnv, useTestUsers } from "../../helpers/sign-in";
-import { testData } from "../../helpers/test-data";
+import { idAt, testData } from "../../helpers/test-data";
 import { deleteSeminarDaysBetween } from "../../helpers/test-db";
 
 // API の現在時刻を固定し、その前後の日を使う（実際の日付によって結果が変わらないように）。ほかのテストが使っていない年にする
@@ -60,6 +60,7 @@ function createInput(overrides: Record<string, unknown> = {}) {
 		endTime: "15:00",
 		title: "研究室会議",
 		memo: "",
+		isClosingSlots: false,
 		...overrides,
 	};
 }
@@ -70,6 +71,7 @@ function updateInput(overrides: Record<string, unknown> = {}) {
 		endTime: "15:20",
 		title: "教授会",
 		memo: "場所は会議室",
+		isClosingSlots: false,
 		...overrides,
 	};
 }
@@ -78,7 +80,11 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 	const testUsers = useTestUsers();
 	const {
 		insertDay,
+		insertDayWithSlots,
 		insertUser,
+		insertReservation,
+		insertGuestReservation,
+		isReservationExisting,
 		insertDayEvent,
 		findDayEvent,
 		signInWithProfile,
@@ -146,6 +152,7 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 				endTime: "15:00:00",
 				title: "研究室会議",
 				memo: "1行目\n2行目",
+				isClosingSlots: false,
 				authorId: userId,
 			});
 		});
@@ -281,6 +288,25 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			["日付が実在しない", { date: "2041-02-30" }],
 			["メモが無い", { memo: undefined }],
 			["余計なキーがある", { authorId: createId() }],
+			// 送り忘れで、閉じる予定が黙って「閉じない」に変わらないよう、必須にする
+			["枠を閉じるかが無い", { isClosingSlots: undefined }],
+			["枠を閉じるかが真偽値でない", { isClosingSlots: "true" }],
+			// 閉じない予定では予約を取り消さないため、取り消したと誤解させないよう検証エラーにする
+			[
+				"閉じないのに取り消す予約の id がある",
+				{ isClosingSlots: false, cancelReservationIds: [createId()] },
+			],
+			[
+				"取り消す予約の id の形が違う",
+				{ isClosingSlots: true, cancelReservationIds: ["not-an-id"] },
+			],
+			[
+				"取り消す予約の id が101個ある",
+				{
+					isClosingSlots: true,
+					cancelReservationIds: Array.from({ length: 101 }, () => createId()),
+				},
+			],
 		])("%sなら 400 と VALIDATION_ERROR を返す", async (_, overrides) => {
 			await insertDay(DAY);
 			const { cookie, userId } = await signInWithProfile("teacher");
@@ -408,13 +434,14 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			});
 
 			expect(res.status).toBe(200);
-			expect(await res.json()).toEqual({ id });
+			expect(await res.json()).toEqual({ id, cancelledReservationCount: 0 });
 			expect(await findDayEvent(id)).toEqual({
 				date: DAY,
 				startTime: "14:00:00",
 				endTime: "15:20:00",
 				title: "教授会",
 				memo: "場所は会議室",
+				isClosingSlots: false,
 				authorId: userId,
 			});
 		});
@@ -560,6 +587,11 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			["開始と終了が同じ", { startTime: "14:00", endTime: "14:00" }],
 			["開始が終了より後", { startTime: "15:20", endTime: "14:00" }],
 			["タイトルが51文字", { title: "あ".repeat(51) }],
+			["枠を閉じるかが無い", { isClosingSlots: undefined }],
+			[
+				"閉じないのに取り消す予約の id がある",
+				{ isClosingSlots: false, cancelReservationIds: [createId()] },
+			],
 		])("%sなら 400 と VALIDATION_ERROR を返す", async (_, overrides) => {
 			await insertDay(DAY);
 			const { cookie, userId } = await signInWithProfile("teacher");
@@ -656,6 +688,653 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			});
 
 			expect(res.status).toBe(200);
+		});
+	});
+
+	// 枠を閉じる予定（Issue #60）。DAY の枠は 13:00 から 10 分ずつ4つ（insertDay の kinds）。
+	// 閉じる予定は 13:10〜13:30 にし、2つ目・3つ目の枠に重なり、1つ目（〜13:10）と4つ目（13:30〜）には境目で接するだけにする
+	describe("枠を閉じる予定", () => {
+		const CLOSING = { startTime: "13:10", endTime: "13:30" };
+
+		// 予約の一覧の要素（409 の error.reservations）
+		function conflict(
+			id: string,
+			startTime: string,
+			endTime: string,
+			reserver: {
+				guestName?: string | null;
+				displayName?: string | null;
+				grade?: string | null;
+			},
+		) {
+			return {
+				id,
+				startTime,
+				endTime,
+				guestName: null,
+				displayName: null,
+				grade: null,
+				...reserver,
+			};
+		}
+
+		async function insertDayWithFourSlots(
+			date: string = DAY,
+			status: "open" | "closed" = "open",
+		) {
+			return insertDay(date, {
+				kinds: ["presentation", "presentation", "presentation", "presentation"],
+				status,
+			});
+		}
+
+		describe("POST /api/day-events", () => {
+			test("重なる枠に予約が無ければ、200 で取り消した件数 0 を返し、DB に閉じる予定として入る", async () => {
+				await insertDayWithFourSlots();
+				const { cookie } = await signInWithProfile("teacher");
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({ ...CLOSING, isClosingSlots: true }),
+				});
+
+				expect(res.status).toBe(200);
+				const body = (await res.json()) as {
+					id: string;
+					cancelledReservationCount: number;
+				};
+				expect(body).toEqual({
+					id: expect.any(String),
+					cancelledReservationCount: 0,
+				});
+				expect(await findDayEvent(body.id)).toMatchObject({
+					startTime: "13:10:00",
+					endTime: "13:30:00",
+					isClosingSlots: true,
+				});
+			});
+
+			test("閉じない予定なら、重なる枠に予約があっても 200 で入り、予約は残る", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+				const { cookie } = await signInWithProfile("teacher");
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({ ...CLOSING, isClosingSlots: false }),
+				});
+
+				expect(res.status).toBe(200);
+				const body = (await res.json()) as {
+					id: string;
+					cancelledReservationCount: number;
+				};
+				expect(body).toEqual({ id: body.id, cancelledReservationCount: 0 });
+				expect(await findDayEvent(body.id)).toMatchObject({
+					isClosingSlots: false,
+				});
+				expect(await isReservationExisting(reservationId)).toBe(true);
+			});
+
+			test("重なる枠に予約があり、取り消す id を送っていなければ、409 と DAY_EVENT_RESERVATION_CONFLICT で予約の一覧を枠の時刻の順に返し、予定は入らず予約も残る", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				// 一覧の順を確かめるため、遅い枠から入れる
+				const guestReservationId = await insertGuestReservation(
+					idAt(slotIds, 2),
+					"ゲスト",
+					userId,
+				);
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({ ...CLOSING, isClosingSlots: true }),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toEqual({
+					error: {
+						code: "DAY_EVENT_RESERVATION_CONFLICT",
+						message: expect.any(String),
+						reservations: [
+							conflict(reservationId, "13:10", "13:20", {
+								displayName: "山田",
+								grade: "B3",
+							}),
+							conflict(guestReservationId, "13:20", "13:30", {
+								guestName: "ゲスト",
+							}),
+						],
+					},
+				});
+				expect(await countEventsBy(userId)).toBe(0);
+				expect(await isReservationExisting(reservationId)).toBe(true);
+				expect(await isReservationExisting(guestReservationId)).toBe(true);
+			});
+
+			test("境目が接しているだけの枠の予約は、一覧に入らず、取り消されない", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const studentId = await insertUser("山田", "B3");
+				const beforeId = await insertReservation(idAt(slotIds, 0), studentId);
+				const afterId = await insertReservation(
+					idAt(slotIds, 3),
+					await insertUser("佐藤", "B4"),
+				);
+				const { cookie } = await signInWithProfile("teacher");
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({ ...CLOSING, isClosingSlots: true }),
+				});
+
+				expect(res.status).toBe(200);
+				expect(await res.json()).toMatchObject({
+					cancelledReservationCount: 0,
+				});
+				expect(await isReservationExisting(beforeId)).toBe(true);
+				expect(await isReservationExisting(afterId)).toBe(true);
+			});
+
+			test("一覧の id をすべて送ると、200 で取り消した件数を返し、予約が消えて予定が入る", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+				const guestReservationId = await insertGuestReservation(
+					idAt(slotIds, 2),
+					"ゲスト",
+					userId,
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [reservationId, guestReservationId],
+					}),
+				});
+
+				expect(res.status).toBe(200);
+				const body = (await res.json()) as {
+					id: string;
+					cancelledReservationCount: number;
+				};
+				expect(body).toEqual({ id: body.id, cancelledReservationCount: 2 });
+				expect(await findDayEvent(body.id)).toMatchObject({
+					isClosingSlots: true,
+				});
+				expect(await isReservationExisting(reservationId)).toBe(false);
+				expect(await isReservationExisting(guestReservationId)).toBe(false);
+			});
+
+			test("確認したあとに重なる枠へ新しい予約が入っていれば、409 で新しい予約も含めた一覧を返し、予定は入らずどの予約も消えない", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const confirmedId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+				// 確認のあとに入った予約
+				const newId = await insertReservation(
+					idAt(slotIds, 2),
+					await insertUser("佐藤", "B4"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [confirmedId],
+					}),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: {
+						code: "DAY_EVENT_RESERVATION_CONFLICT",
+						reservations: [{ id: confirmedId }, { id: newId }],
+					},
+				});
+				expect(await countEventsBy(userId)).toBe(0);
+				expect(await isReservationExisting(confirmedId)).toBe(true);
+				expect(await isReservationExisting(newId)).toBe(true);
+			});
+
+			test("送った id にすでに取り消された予約の id が混ざっていても、今の予約がすべて含まれていれば 200 で保存する", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie } = await signInWithProfile("teacher");
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [createId(), reservationId],
+					}),
+				});
+
+				expect(res.status).toBe(200);
+				expect(await res.json()).toMatchObject({
+					cancelledReservationCount: 1,
+				});
+				expect(await isReservationExisting(reservationId)).toBe(false);
+			});
+
+			test("閉じる時間帯の外の枠の予約の id を送っても、その予約は消えない", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie } = await signInWithProfile("teacher");
+				const insideId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+				const outsideId = await insertReservation(
+					idAt(slotIds, 3),
+					await insertUser("佐藤", "B4"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [insideId, outsideId],
+					}),
+				});
+
+				expect(res.status).toBe(200);
+				expect(await res.json()).toMatchObject({
+					cancelledReservationCount: 1,
+				});
+				expect(await isReservationExisting(insideId)).toBe(false);
+				expect(await isReservationExisting(outsideId)).toBe(true);
+			});
+
+			test("重なる枠に done の予約があると、id を送っていても 409 と DAY_EVENT_RESERVATION_STARTED を返し、予定は入らず予約も残る", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const doneId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+					"done",
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [doneId],
+					}),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: { code: "DAY_EVENT_RESERVATION_STARTED" },
+				});
+				expect(await countEventsBy(userId)).toBe(0);
+				expect(await isReservationExisting(doneId)).toBe(true);
+			});
+
+			test("今日の、開始時刻を過ぎた枠に予約があると、id を送っていても 409 と DAY_EVENT_RESERVATION_STARTED を返し、予約は残る", async () => {
+				// 今は 12:00。1つ目の枠は開始後、2つ目は開始前
+				const slotIds = await insertDayWithSlots(TODAY, [
+					{
+						period: 2,
+						startTime: "11:50",
+						endTime: "12:10",
+						kind: "presentation",
+					},
+					{
+						period: 2,
+						startTime: "12:10",
+						endTime: "12:30",
+						kind: "presentation",
+					},
+				]);
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const startedId = await insertReservation(
+					idAt(slotIds, 0),
+					await insertUser("山田", "B3"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						date: TODAY,
+						startTime: "11:50",
+						endTime: "12:30",
+						isClosingSlots: true,
+						cancelReservationIds: [startedId],
+					}),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: { code: "DAY_EVENT_RESERVATION_STARTED" },
+				});
+				expect(await countEventsBy(userId)).toBe(0);
+				expect(await isReservationExisting(startedId)).toBe(true);
+			});
+
+			test("開始後・実施済みの予約と、了承していない予約が両方あると、DAY_EVENT_RESERVATION_STARTED を返す", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie } = await signInWithProfile("teacher");
+				await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+					"done",
+				);
+				await insertReservation(
+					idAt(slotIds, 2),
+					await insertUser("佐藤", "B4"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({ ...CLOSING, isClosingSlots: true }),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: { code: "DAY_EVENT_RESERVATION_STARTED" },
+				});
+			});
+
+			test("休止日なら、閉じる予定でも 409 と SEMINAR_DAY_CLOSED を返し、予約は消えない", async () => {
+				const slotIds = await insertDayWithFourSlots(DAY, "closed");
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [reservationId],
+					}),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: { code: "SEMINAR_DAY_CLOSED" },
+				});
+				expect(await countEventsBy(userId)).toBe(0);
+				expect(await isReservationExisting(reservationId)).toBe(true);
+			});
+
+			test("今日より前の開催日なら、閉じる予定でも 409 と SEMINAR_DAY_PAST を返し、予約は消えない", async () => {
+				const slotIds = await insertDayWithFourSlots(PAST_DAY);
+				const { cookie } = await signInWithProfile("teacher");
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						date: PAST_DAY,
+						isClosingSlots: true,
+						cancelReservationIds: [reservationId],
+					}),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: { code: "SEMINAR_DAY_PAST" },
+				});
+				expect(await isReservationExisting(reservationId)).toBe(true);
+			});
+
+			test("開催日の行が無い日なら、閉じる予定でも 404 と SEMINAR_DAY_NOT_FOUND を返す", async () => {
+				const { cookie, userId } = await signInWithProfile("teacher");
+
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({
+						...CLOSING,
+						date: NO_ROW_DAY,
+						isClosingSlots: true,
+					}),
+				});
+
+				expect(res.status).toBe(404);
+				expect(await res.json()).toMatchObject({
+					error: { code: "SEMINAR_DAY_NOT_FOUND" },
+				});
+				expect(await countEventsBy(userId)).toBe(0);
+			});
+		});
+
+		describe("PATCH /api/day-events/:id", () => {
+			test("閉じない予定を閉じる予定に変えるとき、重なる枠に予約があれば 409 で一覧を返し、DB は変わらない。id を送れば予約が消えて閉じる予定になる", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const id = await insertDayEvent({
+					date: DAY,
+					authorId: userId,
+					...CLOSING,
+				});
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+				const closingInput = updateInput({ ...CLOSING, isClosingSlots: true });
+
+				const conflictRes = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: closingInput,
+				});
+
+				expect(conflictRes.status).toBe(409);
+				expect(await conflictRes.json()).toMatchObject({
+					error: {
+						code: "DAY_EVENT_RESERVATION_CONFLICT",
+						reservations: [{ id: reservationId }],
+					},
+				});
+				expect(await findDayEvent(id)).toMatchObject({
+					title: "研究室会議",
+					isClosingSlots: false,
+				});
+				expect(await isReservationExisting(reservationId)).toBe(true);
+
+				const res = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: { ...closingInput, cancelReservationIds: [reservationId] },
+				});
+
+				expect(res.status).toBe(200);
+				expect(await res.json()).toEqual({ id, cancelledReservationCount: 1 });
+				expect(await findDayEvent(id)).toMatchObject({
+					title: "教授会",
+					isClosingSlots: true,
+				});
+				expect(await isReservationExisting(reservationId)).toBe(false);
+			});
+
+			test("閉じる予定の時間帯を広げ、広げた先の枠に予約があれば、409 で広げた先の予約の一覧を返す", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const id = await insertDayEvent({
+					date: DAY,
+					authorId: userId,
+					startTime: "13:10",
+					endTime: "13:20",
+					isClosingSlots: true,
+				});
+				const reservationId = await insertReservation(
+					idAt(slotIds, 2),
+					await insertUser("山田", "B3"),
+				);
+
+				const res = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: updateInput({ ...CLOSING, isClosingSlots: true }),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: {
+						code: "DAY_EVENT_RESERVATION_CONFLICT",
+						reservations: [{ id: reservationId }],
+					},
+				});
+				expect(await findDayEvent(id)).toMatchObject({
+					endTime: "13:20:00",
+				});
+			});
+
+			test("閉じる予定を閉じない予定に変えると、重なる枠に予約があっても確認なしに 200 で変わり、予約は残る", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const id = await insertDayEvent({
+					date: DAY,
+					authorId: userId,
+					...CLOSING,
+					isClosingSlots: true,
+				});
+				// 閉じる前から残っていた予約（管理者の枠の編集で閉じる時間帯に入った場合など）
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+
+				const res = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: updateInput({ ...CLOSING, isClosingSlots: false }),
+				});
+
+				expect(res.status).toBe(200);
+				expect(await res.json()).toEqual({ id, cancelledReservationCount: 0 });
+				expect(await findDayEvent(id)).toMatchObject({ isClosingSlots: false });
+				expect(await isReservationExisting(reservationId)).toBe(true);
+			});
+
+			test("作成者があとで student に変わっていると、閉じる予定にする編集は 403 と FORBIDDEN で DB は変わらず、閉じない予定のままの編集は 200", async () => {
+				await insertDayWithFourSlots();
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const id = await insertDayEvent({
+					date: DAY,
+					authorId: userId,
+					...CLOSING,
+				});
+				await changeRole(userId, "student");
+
+				const closingRes = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: updateInput({ isClosingSlots: true }),
+				});
+
+				expect(closingRes.status).toBe(403);
+				expect(await closingRes.json()).toMatchObject({
+					error: { code: "FORBIDDEN" },
+				});
+				expect(await findDayEvent(id)).toMatchObject({
+					title: "研究室会議",
+					isClosingSlots: false,
+				});
+
+				const res = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: updateInput({ isClosingSlots: false }),
+				});
+
+				expect(res.status).toBe(200);
+				expect(await findDayEvent(id)).toMatchObject({ title: "教授会" });
+			});
+
+			test("予定が無ければ、student が閉じる予定にしようとしても 404 と DAY_EVENT_NOT_FOUND を返す", async () => {
+				const { cookie } = await signInWithProfile("student");
+
+				const res = await request("PATCH", `/api/day-events/${createId()}`, {
+					cookie,
+					body: updateInput({ isClosingSlots: true }),
+				});
+
+				expect(res.status).toBe(404);
+				expect(await res.json()).toMatchObject({
+					error: { code: "DAY_EVENT_NOT_FOUND" },
+				});
+			});
+
+			// 他人の予定の時間帯に予約があるかを知らせないため、予約の確認より先に権限を確かめる
+			test("teacher がほかの teacher の予定を閉じる予定にしようとすると、重なる枠に予約があっても 403 と FORBIDDEN を返し、予約は消えない", async () => {
+				const slotIds = await insertDayWithFourSlots();
+				const authorId = await insertUser("森谷", null, "teacher");
+				const id = await insertDayEvent({ date: DAY, authorId, ...CLOSING });
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+				const { cookie } = await signInWithProfile("teacher");
+
+				const res = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: updateInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [reservationId],
+					}),
+				});
+
+				expect(res.status).toBe(403);
+				expect(await res.json()).toMatchObject({
+					error: { code: "FORBIDDEN" },
+				});
+				expect(await findDayEvent(id)).toMatchObject({ isClosingSlots: false });
+				expect(await isReservationExisting(reservationId)).toBe(true);
+			});
+
+			test("今日より前の日の予定は、閉じる予定にしても 409 と SEMINAR_DAY_PAST を返し、予約は消えない", async () => {
+				const slotIds = await insertDayWithFourSlots(PAST_DAY);
+				const authorId = await insertUser("森谷", null, "teacher");
+				const id = await insertDayEvent({
+					date: PAST_DAY,
+					authorId,
+					...CLOSING,
+				});
+				const reservationId = await insertReservation(
+					idAt(slotIds, 1),
+					await insertUser("山田", "B3"),
+				);
+				const { cookie } = await signInWithProfile("admin");
+
+				const res = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: updateInput({
+						...CLOSING,
+						isClosingSlots: true,
+						cancelReservationIds: [reservationId],
+					}),
+				});
+
+				expect(res.status).toBe(409);
+				expect(await res.json()).toMatchObject({
+					error: { code: "SEMINAR_DAY_PAST" },
+				});
+				expect(await findDayEvent(id)).toMatchObject({ isClosingSlots: false });
+				expect(await isReservationExisting(reservationId)).toBe(true);
+			});
 		});
 	});
 

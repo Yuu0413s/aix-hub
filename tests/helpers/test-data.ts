@@ -250,6 +250,7 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 			endTime,
 			title = "研究室会議",
 			memo = null,
+			isClosingSlots = false,
 		}: {
 			date: string;
 			authorId: string;
@@ -257,6 +258,7 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 			endTime: string;
 			title?: string;
 			memo?: string | null;
+			isClosingSlots?: boolean;
 		}) {
 			const db = testUsers.db();
 			const [day] = await db
@@ -274,12 +276,13 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 				endTime,
 				title,
 				memo,
+				isClosingSlots,
 				authorId,
 			});
 			return id;
 		},
 
-		// 予定の行（日付・時刻・タイトル・メモ・作成者）を DB から直接読む。無ければ undefined。
+		// 予定の行（日付・時刻・タイトル・メモ・枠を閉じるか・作成者）を DB から直接読む。無ければ undefined。
 		// 時刻は DB の time の形（13:30:00）のまま返す
 		async findDayEvent(dayEventId: string) {
 			const [dayEvent] = await testUsers
@@ -290,6 +293,7 @@ export function testData(testUsers: ReturnType<typeof useTestUsers>) {
 					endTime: dayEvents.endTime,
 					title: dayEvents.title,
 					memo: dayEvents.memo,
+					isClosingSlots: dayEvents.isClosingSlots,
 					authorId: dayEvents.authorId,
 				})
 				.from(dayEvents)

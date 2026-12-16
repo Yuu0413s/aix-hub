@@ -211,7 +211,25 @@ const dayEventValues = {
 		.trim()
 		.refine((value) => countCharacters(value) <= DAY_EVENT_MEMO_MAX_LENGTH)
 		.transform(emptyToNull),
+	// 重なる枠を閉じるか（Issue #60）。編集でもすべての項目を送らせる決まりに合わせて必須にする。
+	// 既定値を付けると、編集で送り忘れたときに、閉じる予定が黙って「閉じない」に変わるため
+	isClosingSlots: z.boolean(),
+	// 閉じる予定の時間帯にある予約のうち、取り消すと了承したもの。1回目は空で送り、409 で返った一覧の id を入れて送り直す。
+	// 上限は1日の枠の数（時間割で十数枠）より十分に大きい値にし、巨大な配列で SQL の引数が膨らまないようにする
+	cancelReservationIds: z.array(id).max(100).default([]),
 };
+
+// 閉じない予定では予約を取り消さないため、取り消す予約の id を送っても使われない。
+// 黙って無視すると取り消したと誤解させるため、検証エラーにする（余分なキーを検証エラーにするのと同じ方針）
+function isCancelIdsOnlyForClosing({
+	isClosingSlots,
+	cancelReservationIds,
+}: {
+	isClosingSlots: boolean;
+	cancelReservationIds: string[];
+}) {
+	return isClosingSlots || cancelReservationIds.length === 0;
+}
 
 // HH:MM は文字列のままで時刻の順に比べられる。DB の CHECK 制約（worker/db/schema.ts）と同じ条件
 function isTimeRangeOrdered({
@@ -227,13 +245,15 @@ function isTimeRangeOrdered({
 // 予定は開催日の行に紐づけるため、日付は開催日の行を探すのに使う（行が無い日・休止日・過去の日は services/day-event.ts で断る）
 export const dayEventCreateInputSchema = z
 	.strictObject({ date: z.string().refine(isDate), ...dayEventValues })
-	.refine(isTimeRangeOrdered);
+	.refine(isTimeRangeOrdered)
+	.refine(isCancelIdsOnlyForClosing);
 
 // 編集で日付は変えられない（変えた先の日の行・休止・過去を確かめ直す処理が増えるため。2026-12-14, Issue #59 で決定）。
 // date を送っても、黙って無視せず検証エラーにする（変わったと誤解させないため）
 export const dayEventUpdateInputSchema = z
 	.strictObject(dayEventValues)
-	.refine(isTimeRangeOrdered);
+	.refine(isTimeRangeOrdered)
+	.refine(isCancelIdsOnlyForClosing);
 
 export const dayEventParamSchema = z.object({ id });
 

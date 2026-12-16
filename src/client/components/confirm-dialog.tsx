@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Button } from "./button";
 import { DIALOG_CLASS } from "./class-names";
 
@@ -13,6 +13,7 @@ export function ConfirmDialog({
 	onConfirm,
 	onClose,
 	confirmVariant = "primary",
+	children,
 }: {
 	isOpen: boolean;
 	message: string;
@@ -25,6 +26,9 @@ export function ConfirmDialog({
 	onClose: () => void;
 	// 「はい」の見た目。取り消しや削除のように元に戻せない操作では "danger" にし、押す前に危険な操作だと気づけるようにする
 	confirmVariant?: "primary" | "danger";
+	// message の下に出す中身（枠を閉じる予定で取り消される予約の一覧など）。文字列につなげて message に入れると、
+	// 件数が多いときに読みにくく、読み上げでも区切りが分からないため、別に渡せるようにする
+	children?: ReactNode;
 }) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -68,6 +72,7 @@ export function ConfirmDialog({
 		>
 			{/* 空白の無い長い文字（予定のタイトルなど）も折り返し、幅 375px でダイアログからはみ出さないようにする */}
 			<p className="text-sm break-words">{message}</p>
+			{children}
 			{errorMessage && (
 				<p role="alert" className="mt-3 text-sm text-danger">
 					{errorMessage}

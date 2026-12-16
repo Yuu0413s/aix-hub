@@ -29,7 +29,11 @@ export function DayEventItem({
 	const time = `${event.startTime}〜${event.endTime}`;
 	return (
 		<div className="py-1">
-			<p className="text-xs tabular-nums">{time}</p>
+			{/* 閉じる予定は、セルの背景の色だけでなく文字でも示す（色だけだと読み上げで伝わらないため） */}
+			<p className="text-xs">
+				<span className="tabular-nums">{time}</span>
+				{event.isClosingSlots && "・枠を閉じる"}
+			</p>
 			<p className="text-sm font-bold break-words">{event.title}</p>
 			{/* 改行をそのまま見せる。メモは React が文字として出すため、HTML として解釈されない */}
 			{event.memo !== null && (

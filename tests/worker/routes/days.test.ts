@@ -25,7 +25,8 @@ function request(path: string, cookie?: string) {
 
 describe("GET /api/days（テスト用 DB）", () => {
 	const testUsers = useTestUsers();
-	const { insertDay, insertUser, insertReservation } = testData(testUsers);
+	const { insertDay, insertUser, insertReservation, insertDayEvent } =
+		testData(testUsers);
 
 	beforeEach(async () => {
 		await deleteSeminarDaysBetween(testUsers.db(), TEST_RANGE);
@@ -175,6 +176,35 @@ describe("GET /api/days（テスト用 DB）", () => {
 
 		expect(await res.json()).toMatchObject({
 			days: [{ date: "2032-03-05", availableSlotCount: 1 }],
+		});
+	});
+
+	test("閉じる予定と重なる空き枠は、空き枠の数に数えない。閉じない予定と重なる枠・境目が接しているだけの枠は数える", async () => {
+		const cookie = await signIn();
+		await insertDay("2032-03-05", {
+			kinds: ["presentation", "presentation", "presentation", "presentation"],
+		});
+		const authorId = await insertUser("森谷", null, "teacher");
+		// 2つ目の枠（13:10〜13:20）だけに重なる閉じる予定と、3つ目の枠に重なる閉じない予定
+		await insertDayEvent({
+			date: "2032-03-05",
+			authorId,
+			startTime: "13:10",
+			endTime: "13:20",
+			isClosingSlots: true,
+		});
+		await insertDayEvent({
+			date: "2032-03-05",
+			authorId,
+			startTime: "13:20",
+			endTime: "13:30",
+			isClosingSlots: false,
+		});
+
+		const res = await request("/api/days?month=2032-03", cookie);
+
+		expect(await res.json()).toMatchObject({
+			days: [{ date: "2032-03-05", availableSlotCount: 3 }],
 		});
 	});
 
@@ -715,6 +745,133 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 		});
 	});
 
+	// 枠を閉じる予定（Issue #60）。枠は 13:00 から 10 分ずつ4つ。
+	// 閉じる予定を2つ目の枠（13:10〜13:20）に、閉じない予定を3つ目の枠（13:20〜13:30）に重ねる。
+	// 1つ目と4つ目は、閉じる予定と境目が接しないか、接するだけの枠
+	describe("枠を閉じる予定と重なる枠", () => {
+		async function insertDayWithClosingEvent() {
+			await insertDay("2032-03-05", {
+				kinds: ["presentation", "presentation", "presentation", "presentation"],
+			});
+			const authorId = await insertUser("森谷", null, "teacher");
+			const closingId = await insertDayEvent({
+				date: "2032-03-05",
+				authorId,
+				startTime: "13:10",
+				endTime: "13:20",
+				isClosingSlots: true,
+			});
+			const openId = await insertDayEvent({
+				date: "2032-03-05",
+				authorId,
+				startTime: "13:20",
+				endTime: "13:30",
+				isClosingSlots: false,
+			});
+			return { closingId, openId };
+		}
+
+		test("events に、枠を閉じる予定かを isClosingSlots で返す", async () => {
+			const cookie = await signIn();
+			const { closingId, openId } = await insertDayWithClosingEvent();
+
+			const res = await request("/api/days/2032-03-05", cookie);
+
+			const { events } = (await res.json()) as {
+				events: { id: string; isClosingSlots: boolean }[];
+			};
+			expect(
+				events.map(({ id, isClosingSlots }) => ({ id, isClosingSlots })),
+			).toEqual([
+				{ id: closingId, isClosingSlots: true },
+				{ id: openId, isClosingSlots: false },
+			]);
+		});
+
+		test.each(["student", "admin"] as const)(
+			"%s には、閉じる予定と重なる枠だけ isReservable を false で返す",
+			async (role) => {
+				const { cookie } = await signInWithProfile(role);
+				await insertDayWithClosingEvent();
+
+				const slots = await fetchSlots("2032-03-05", cookie);
+
+				expect(slots.map((slot) => slot.isReservable)).toEqual([
+					true,
+					false,
+					true,
+					true,
+				]);
+			},
+		);
+
+		test.each(["teacher", "admin"] as const)(
+			"%s には、閉じる予定と重なる枠だけ isGuestReservable を false で返す",
+			async (role) => {
+				const { cookie } = await signInWithProfile(role);
+				await insertDayWithClosingEvent();
+
+				const slots = await fetchSlots("2032-03-05", cookie);
+
+				expect(slots.map((slot) => slot.isGuestReservable)).toEqual([
+					true,
+					false,
+					true,
+					true,
+				]);
+			},
+		);
+
+		test("閉じる予定の時間帯を編集で動かすと、元の時間帯の枠は予約できるように戻り、新しい時間帯の枠が予約できなくなる", async () => {
+			const cookie = await signIn();
+			await insertDay("2032-03-05", {
+				kinds: ["presentation", "presentation", "presentation"],
+			});
+			const author = await signInWithProfile("teacher");
+			const id = await insertDayEvent({
+				date: "2032-03-05",
+				authorId: author.userId,
+				startTime: "13:00",
+				endTime: "13:10",
+				isClosingSlots: true,
+			});
+			const before = await fetchSlots("2032-03-05", cookie);
+
+			const patchRes = await app.request(
+				`/api/day-events/${id}`,
+				{
+					method: "PATCH",
+					headers: {
+						origin: "http://localhost",
+						cookie: author.cookie,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({
+						startTime: "13:20",
+						endTime: "13:30",
+						title: "研究室会議",
+						memo: "",
+						isClosingSlots: true,
+					}),
+				},
+				testEnv(),
+			);
+			const after = await fetchSlots("2032-03-05", cookie);
+
+			expect(patchRes.status).toBe(200);
+			expect(before.map((slot) => slot.isReservable)).toEqual([
+				false,
+				true,
+				true,
+			]);
+			expect(after.map((slot) => slot.isReservable)).toEqual([
+				true,
+				true,
+				false,
+			]);
+		});
+	});
+
 	describe("isCancelable（取り消せるか）", () => {
 		test("本人の、開始前の reserved の予約は true、他人の予約は false を返す", async () => {
 			const { cookie, userId } = await signInWithProfile();
@@ -847,6 +1004,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 			endTime: string;
 			title: string;
 			memo: string | null;
+			isClosingSlots: boolean;
 			isEditable: boolean;
 			isDeletable: boolean;
 		};
@@ -924,6 +1082,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					endTime: "15:00",
 					title: "研究室会議",
 					memo: "1行目\n2行目",
+					isClosingSlots: false,
 					isEditable: false,
 					isDeletable: false,
 				},
