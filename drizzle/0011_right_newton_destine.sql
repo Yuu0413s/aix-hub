@@ -1,0 +1,1 @@
+ALTER TABLE "dayEvents" ADD COLUMN "isClosingSlots" boolean DEFAULT false NOT NULL;

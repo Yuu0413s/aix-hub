@@ -244,6 +244,13 @@ export const dayEvents = pgTable(
 		title: text().notNull(),
 		// 空欄は NULL（学会の任意項目と同じ。shared/schemas.ts の emptyToNull）
 		memo: text(),
+		// 重なる枠を閉じる（新しい予約を受け付けない）予定か（Issue #60）。枠の行（slots）は書き換えず、予約のたびに
+		// 「閉じる予定と時間帯が重なるか」で決める（services/reservation.ts の isSlotClosedByEvent）。
+		// 枠の種類を書き換えると、予定を消す・「閉じない」に変える・時間帯を変えるときに、ほかの閉じる予定がまだ重なるかを
+		// 数え直して戻す処理が要り、数え直しを誤ると枠が開いたまま・閉じたままになるため。
+		// 既定値を false にするのは、#59 で入れた今ある予定を「閉じる」にすると、閉じた枠に予約が残る状態ができるため
+		// （画面で新しく入れるときは初めから「閉じる」を選んでおく）
+		isClosingSlots: boolean().notNull().default(false),
 		authorId: text()
 			.notNull()
 			.references(() => users.id, { onDelete: "restrict" }),

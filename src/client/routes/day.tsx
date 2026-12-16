@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { API_ERROR_CODES } from "../../shared/api-errors";
 import { isDate, isMonth } from "../../shared/date";
-import { buildEventCells } from "../../shared/day-event";
+import { buildEventCells, closingEventsOfSlot } from "../../shared/day-event";
 import { Button } from "../components/button";
 import { TEXT_LINK_CLASS } from "../components/class-names";
 import { ConfirmDialog } from "../components/confirm-dialog";
@@ -196,9 +196,13 @@ export function DayPage() {
 		onError: () => refetchDay(),
 	});
 
-	// 予定は予約の数・マイページの予約一覧に関わらないため、その日の表だけを取り直す
+	// 枠を閉じる予定を消すと閉じていた枠が空きに戻り、カレンダーの空き枠の数も変わるため、月の開催日も取り直す。
+	// 削除では予約は消えないため、マイページの予約一覧は取り直さない
 	function refetchDay() {
-		return queryClient.invalidateQueries({ queryKey: ["day", date] });
+		return Promise.all([
+			queryClient.invalidateQueries({ queryKey: ["day", date] }),
+			queryClient.invalidateQueries({ queryKey: ["days"] }),
+		]);
 	}
 
 	function openEventDeleteDialog(event: DayEvent) {
@@ -219,6 +223,12 @@ export function DayPage() {
 	const { cells: eventCells, outsideEvents } = data
 		? buildEventCells(data.slots, data.events)
 		: { cells: [], outsideEvents: [] };
+	// 枠ごとの閉じる予定。予約者のセルに「予約不可（予定のタイトル）」と出すために使う。
+	// 予約のボタンを出すかは、これではなく API の isReservable / isGuestReservable で決める
+	// （teacher はいつも isReservable が false のため、そこから「閉じた」を推測すると、すべての空き枠が閉じて見える）
+	const closingEventsBySlot = data
+		? data.slots.map((slot) => closingEventsOfSlot(slot, data.events))
+		: [];
 
 	// 表の画面なので、PC ではほかの画面より広げる（Issue #37）
 	return (
@@ -322,6 +332,7 @@ export function DayPage() {
 							<DaySlotTable
 								slots={data.slots}
 								eventCells={eventCells}
+								closingEventsBySlot={closingEventsBySlot}
 								eventHandlers={eventHandlers}
 								isClosed={data.day.status === "closed"}
 								onReserve={openReserveDialog}

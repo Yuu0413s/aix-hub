@@ -16,7 +16,7 @@ export const API_ERROR_CODES = {
 	SEMINAR_DAY_NOT_FOUND: "SEMINAR_DAY_NOT_FOUND",
 	SLOT_NOT_FOUND: "SLOT_NOT_FOUND",
 	SLOT_TAKEN: "SLOT_TAKEN",
-	// 発表以外の枠・休止日の枠・開始時刻を過ぎた枠
+	// 発表以外の枠・休止日の枠・開始時刻を過ぎた枠・枠を閉じる予定と重なる枠
 	SLOT_NOT_RESERVABLE: "SLOT_NOT_RESERVABLE",
 	RESERVATION_NOT_FOUND: "RESERVATION_NOT_FOUND",
 	// 本人の予約でも、開始時刻を過ぎたもの・done のもの（admin は取り消せる）
@@ -39,6 +39,10 @@ export const API_ERROR_CODES = {
 	SEMINAR_DAY_CLOSED: "SEMINAR_DAY_CLOSED",
 	// 日別の表の予定が無い（すでに削除されたときなど）
 	DAY_EVENT_NOT_FOUND: "DAY_EVENT_NOT_FOUND",
+	// 枠を閉じる予定の時間帯に、取り消すと了承していない開始前の予約がある（予定を保存しない）。予約の一覧を error.reservations で返す
+	DAY_EVENT_RESERVATION_CONFLICT: "DAY_EVENT_RESERVATION_CONFLICT",
+	// 枠を閉じる予定の時間帯に、開始時刻を過ぎた予約か実施済み（done）の予約がある（了承していても予定を保存しない）
+	DAY_EVENT_RESERVATION_STARTED: "DAY_EVENT_RESERVATION_STARTED",
 	// 学年暦の読み取り（Gemini）の API キーが無い、またはキー・モデル名が違う（admin には直せない）
 	ACADEMIC_CALENDAR_NOT_CONFIGURED: "ACADEMIC_CALENDAR_NOT_CONFIGURED",
 	// Gemini の回数の上限に達した

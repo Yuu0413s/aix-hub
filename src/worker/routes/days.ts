@@ -38,6 +38,7 @@ import {
 import {
 	isReservationCancelableBy,
 	isSlotAcceptingReservation,
+	isSlotClosedByEvent,
 } from "../services/reservation";
 import { validateParam, validateQuery } from "../validator";
 
@@ -56,12 +57,14 @@ export const daysRoutes = new Hono<AuthEnv>()
 			})
 			.from(seminarDays)
 			// 枠が1つも無い開催日も 0 件として返すため、inner join ではなく left join にする。
-			// 予約のある枠は reserved・done のどちらでも数えない（過去の日に空きがあるように見せないため）
+			// 予約のある枠は reserved・done のどちらでも数えない（過去の日に空きがあるように見せないため）。
+			// 枠を閉じる予定と重なる枠も数えない（予約できない枠を空きと見せると、カレンダーと日別の表が食い違うため）
 			.leftJoin(
 				slots,
 				and(
 					eq(slots.seminarDayId, seminarDays.id),
 					eq(slots.kind, "presentation"),
+					sql`not ${isSlotClosedByEvent()}`,
 					notExists(
 						db
 							.select({ id: reservations.id })
@@ -197,6 +200,7 @@ async function findDayWithSlots(
 				endTime: dayEvents.endTime,
 				title: dayEvents.title,
 				memo: dayEvents.memo,
+				isClosingSlots: dayEvents.isClosingSlots,
 				// 編集・削除できるかの条件は、編集・削除の API と同じもの（services/day-event.ts）を使う
 				isDeletable: sql<boolean>`${isDayEventDeletableBy(user)}`,
 				isDayEditable: sql<boolean>`${isDayEventDayEditable(today)}`,
@@ -259,6 +263,9 @@ async function findDayWithSlots(
 			endTime: row.endTime.slice(0, 5),
 			title: row.title,
 			memo: row.memo,
+			// どの枠が閉じたかは API では計算せず、画面が shared/day-event.ts の closingEventsOfSlot で決める（予定の重なりと同じ）。
+			// 予約できるか（ボタンを出すか）は、上の isReservable / isGuestReservable で決める
+			isClosingSlots: row.isClosingSlots,
 			// 編集できるのは、削除できる人が、今日以降の開催中の日の予定を直すとき（編集の API の UPDATE と同じ条件）
 			isEditable: row.isDeletable && row.isDayEditable,
 			isDeletable: row.isDeletable,

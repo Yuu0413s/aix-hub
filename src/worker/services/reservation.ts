@@ -3,7 +3,13 @@ import { tokyoDate } from "../../shared/date";
 import { RESERVER_ROLES } from "../../shared/user-role";
 import type { Db } from "../db/client";
 import { createId } from "../db/id";
-import { reservations, seminarDays, slots, users } from "../db/schema";
+import {
+	dayEvents,
+	reservations,
+	seminarDays,
+	slots,
+	users,
+} from "../db/schema";
 import type { Actor } from "./actor";
 
 // 枠・予約の状態で決まる「予約を受け付けるか」「取り消せるか」の条件は、ここの SQL にだけ書き、
@@ -18,7 +24,9 @@ import type { Actor } from "./actor";
 // 誰が予約できるか（役割・プロフィール）は shared/user-role.ts の RESERVER_ROLES と middleware/auth.ts の isReserver を共有する。
 // 役割は、入口の確認に加えて INSERT でも確かめる（下の createReservation）。
 // ゲストを入れられるか（役割・プロフィール）は GUEST_RESERVER_ROLES と isGuestReserver を共有し、役割は入口だけで確かめる（下の createGuestReservation）。
-// 枠がすでに埋まっているかは、INSERT では slotId の UNIQUE が、日別の表では予約の有無が決める
+// 枠がすでに埋まっているかは、INSERT では slotId の UNIQUE が、日別の表では予約の有無が決める。
+// 枠を閉じる予定と重なるか（isSlotClosedByEvent）も isSlotAcceptingReservation に入れ、予約・ゲストの予約・日別の表で共有する。
+// 月のカレンダーの空き枠の数（routes/days.ts の GET /）も同じ isSlotClosedByEvent で閉じた枠を除く
 
 // 枠の開始日時がまだ来ていないか。開催日と開始時刻はタイムゾーンを持たないため、日本時間として読んでから比べる
 // （Workers は UTC で動くため、そのまま比べると 9 時間ずれる。設計メモ リスク6）。
@@ -27,11 +35,40 @@ export function isNotStarted(now: Date): SQL {
 	return sql`((${seminarDays.date} + ${slots.startTime}) at time zone 'Asia/Tokyo' > ${now.toISOString()}::timestamptz)`;
 }
 
-// 枠が予約を受け付ける状態か（発表の枠・休止でない日・開始前）。すでに予約があるかは含まない。
+// 枠が、枠を閉じる予定（Issue #60）と時間帯が重なっているか。slots を含むクエリの中で使う。
+// 枠の行は書き換えず、予約のたびに予定との重なりで決める（db/schema.ts の dayEvents.isClosingSlots の説明）。
+// 重なりの不等号は画面の shared/day-event.ts の isSlotOverlappingEvent と同じ（境目が接しているだけなら閉じない）。
+// Drizzle の exists() は sql で書いた文を括弧で囲まず、構文エラーになるため、exists (...) を直接書く（isReservationUpcoming と同じ）
+export function isSlotClosedByEvent(): SQL {
+	return sql`(exists (
+		select 1 from ${dayEvents}
+		where ${dayEvents.seminarDayId} = ${slots.seminarDayId}
+			and ${dayEvents.isClosingSlots}
+			and ${dayEvents.startTime} < ${slots.endTime}
+			and ${dayEvents.endTime} > ${slots.startTime}
+	))`;
+}
+
+// 枠が予約を受け付ける状態か（発表の枠・休止でない日・開始前・閉じる予定と重ならない）。すでに予約があるかは含まない。
 // slots と seminarDays を結合したクエリの中で使う。
 // 条件を返す関数は、ほかの条件と組み合わせても優先順位がずれないよう、全体を括弧で囲む
 export function isSlotAcceptingReservation(now: Date): SQL {
-	return sql`(${slots.kind} = 'presentation' and ${seminarDays.status} = 'open' and ${isNotStarted(now)})`;
+	return sql`(${slots.kind} = 'presentation' and ${seminarDays.status} = 'open' and ${isNotStarted(now)} and not ${isSlotClosedByEvent()})`;
+}
+
+// 予約する枠の開催日の行を共有ロックする文。予約・ゲストの予約の batch の最初の文にする。
+// INSERT の FOR SHARE は、ロックを待ったあとにロックした行（開催日・枠・予約する人）だけを新しい値で確かめ直し、
+// 別のテーブル（dayEvents）は文を始めた時点のまま読む（PostgreSQL の READ COMMITTED）。そのため、同時に確定した閉じる予定が
+// INSERT の条件から見えず、閉じた枠に予約が入りうる。先にロックだけを取る文を置くと、次の INSERT はロックを取れた後
+// （閉じる予定の batch（services/day-event.ts）が確定した後）に始まる新しい文になり、確定した予定が見える（services/slot.ts の updateSlot と同じ形）。
+// INSERT のあとに「閉じた枠なら今入れた予約を消す」文を足す案は、入れてから消す形になり返り値の判定が増えるため採らない
+function lockSeminarDayOfSlot(db: Db, slotId: string) {
+	return db
+		.select({ id: seminarDays.id })
+		.from(seminarDays)
+		.innerJoin(slots, eq(slots.seminarDayId, seminarDays.id))
+		.where(eq(slots.id, slotId))
+		.for("share", { of: seminarDays });
 }
 
 // 枠の開始日時を過ぎたか（開始時刻ちょうども含む）。マイページで、「済」になる前の当日の予約を予約中から外すために使う。
@@ -122,7 +159,8 @@ export async function createReservation(
 	// 条件に合う枠だけを選んで入れる1文の INSERT にし、二重予約は slotId の UNIQUE（ON CONFLICT）で防ぐ。
 	// 入らなかったときの理由を調べる SELECT も batch で一緒に送る（通信を1往復で済ませるため）。
 	// 理由はレスポンスの文言を分けるためだけに使い、予約するかどうかの判断には使わない
-	const [inserted, found, reservers] = await db.batch([
+	const [, inserted, found, reservers] = await db.batch([
+		lockSeminarDayOfSlot(db, slotId),
 		db
 			.insert(reservations)
 			// select のビルダーで渡し、Drizzle に「キーの名前と順番が reservations の列と同じか」を確かめさせる
@@ -155,7 +193,8 @@ export async function createReservation(
 					// 枠の行にも同じ理由で共有ロックを掛ける。管理者が同時に枠の種類を presentation 以外に変えたとき
 					// （services/slot.ts の updateSlot）に、その枠に予約が残らないようにするため。
 					// 予約する人の行にも同じ理由で共有ロックを掛ける。管理者が同時に teacher に変えたとき
-					// （services/user.ts の updateUserRole）に、teacher に開始前の予約が残らないようにするため
+					// （services/user.ts の updateUserRole）に、teacher に開始前の予約が残らないようにするため。
+					// 枠を閉じる予定（dayEvents）は、ここで待っても確かめ直されないため、batch の最初の lockSeminarDayOfSlot で待つ
 					.for("share", { of: [seminarDays, slots, users] }),
 			)
 			.onConflictDoNothing({ target: reservations.slotId })
@@ -198,7 +237,9 @@ export async function createGuestReservation(
 		now,
 	}: { slotId: string; guestName: string; createdById: string; now: Date },
 ): Promise<CreateGuestReservationResult> {
-	const [inserted, found] = await db.batch([
+	// 最初の文で開催日の行をロックする理由は、lockSeminarDayOfSlot の説明のとおり
+	const [, inserted, found] = await db.batch([
+		lockSeminarDayOfSlot(db, slotId),
 		db
 			.insert(reservations)
 			// 列をすべて定義と同じ順で選ぶ理由と、列を足したときに両方の INSERT を直すことは、createReservation の説明のとおり
