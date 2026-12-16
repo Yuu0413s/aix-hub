@@ -115,7 +115,8 @@ export function DayEventForm({
 			if (!(error instanceof ReservationConflictError)) {
 				return;
 			}
-			// 一覧が空になるのは、保存と理由の読み取りの間に予約が取り消されたとき（services/day-event.ts の閉じる予定の batch）。
+			// 一覧が空になるのは、保存と理由の読み取りの間に予約が消えたとき（取消・ユーザーの削除・学年の更新。services/day-event.ts の閉じる予定の batch）と、
+			// 応答の一覧の形が崩れていたとき（lib/day-event-error.ts の readDayEventError）。
 			// 空のダイアログで了承を求めず、ダイアログを閉じて入力欄に保存し直しを案内する
 			if (error.reservations.length === 0) {
 				setPendingConflict(null);

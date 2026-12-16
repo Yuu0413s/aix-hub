@@ -391,7 +391,7 @@ users ──< reservations >── slots >── seminarDays
 │   │       ├── admin-tabs.ts        管理画面のタブの一覧（管理画面と admin のマイページで共有）
 │   │       ├── announcement-error.ts 全体連絡の作成・編集・削除の失敗の文言
 │   │       ├── auth-client.ts       better-auth クライアント・ログイン確認の loader・自分の情報（useMe）
-│   │       ├── day-event-error.ts   日別の表の予定の作成・編集・削除の失敗の文言
+│   │       ├── day-event-error.ts   日別の表の予定の作成・編集・削除の失敗の文言と、枠を閉じるときに取り消す予約の一覧の読み取り
 │   │       ├── day-query.ts         その日の枠の取得（日別の表と枠の編集で共有）
 │   │       ├── format-date.ts       日付・月の表示（3月5日（金）・2032年3月）
 │   │       ├── month-days-query.ts  月の開催日の取得（カレンダーと、連絡の日付のカレンダーの休講の印で共有）

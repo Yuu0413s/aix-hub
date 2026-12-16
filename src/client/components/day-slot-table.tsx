@@ -203,7 +203,8 @@ export function DaySlotTable({
 					const isFree = isPresentation && slot.reservation === null;
 					const closingEvents = closingEventsBySlot[index] ?? [];
 					// 閉じた空き枠は、休憩などと同じく予約できない枠の見た目にする
-					const isClosedFree = isFree && !isClosed && closingEvents.length > 0;
+					const isFreeClosedByEvent =
+						isFree && !isClosed && closingEvents.length > 0;
 					const timeCellClass = `border border-line px-1 py-1 text-center tabular-nums ${isPresentation ? "" : "bg-surface-muted"}`;
 					// 上の行のセルにまとめられた行は null（その行には予定のセルを置かない）
 					const eventCell = eventCells[index];
@@ -221,7 +222,7 @@ export function DaySlotTable({
 							<td className={timeCellClass}>{slot.startTime}</td>
 							<td className={timeCellClass}>{slot.endTime}</td>
 							<td
-								className={`border border-line px-2 py-1 break-words ${isPresentation && !isClosedFree ? "" : "bg-surface-muted text-fg-muted"} ${isFree ? "text-fg-muted" : ""}`}
+								className={`border border-line px-2 py-1 break-words ${isPresentation && !isFreeClosedByEvent ? "" : "bg-surface-muted text-fg-muted"} ${isFree ? "text-fg-muted" : ""}`}
 							>
 								<ReserverCell
 									slot={slot}

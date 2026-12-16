@@ -304,6 +304,9 @@ export async function createDayEvent(
 		cancelReservationIds: input.cancelReservationIds,
 		now,
 	};
+	// neon-http は途中の結果で分岐できない（設計メモ リスク1）ため、条件を入れた文を並べて1つの batch（トランザクション）で送る。
+	// UPDATE の結果を使う1文（データ変更 CTE）にしないのは、1つの文の中では文の開始時点のデータしか見えず、
+	// ロックを待って確定した予約が見えないため（services/slot.ts と同じ理由）
 	const [, , deleted, inserted, found, closingRows] = await db.batch([
 		// 1. 開催日の行のロック。予約の batch（services/reservation.ts の lockSeminarDayOfSlot）と順番を決める。
 		//    予約が先なら、その確定を待ってから次の文で予約を見つけて 409 にする。予定が先なら、予約の側が確定を待ってから閉じた枠を見つけて断る。
@@ -340,9 +343,6 @@ export async function createDayEvent(
 		findDay,
 		findClosingReservations(db, range, now),
 	]);
-	// neon-http は途中の結果で分岐できない（設計メモ リスク1）ため、条件を入れた文を並べて1つの batch（トランザクション）で送る。
-	// UPDATE の結果を使う1文（データ変更 CTE）にしないのは、1つの文の中では文の開始時点のデータしか見えず、
-	// ロックを待って確定した予約が見えないため（services/slot.ts と同じ理由）
 
 	const created = inserted[0];
 	if (created) {
@@ -389,7 +389,7 @@ export async function updateDayEvent(
 	// 「閉じる」で保存できるのは、今の役割が teacher / admin の人だけ。入れた本人は役割が student に変わっても自分の予定を編集できる
 	// （isDayEventDeletableBy）ため、絞らないと student がほかの人の予約を取り消せる（2026-12-15, Issue #60 で決定）。
 	// 「閉じない」のままの編集と削除は今までどおりできる。閉じる時間帯を広げるときだけ絞る案は、広げたかの判定が増えるため採らない。
-	// 引数の役割だけで決まるため、確かめてから書き込むまでの間に結果は変わらない。
+	// 役割はリクエストを受けた時点のもので確かめる。処理の途中の役割の変更には対応しない（2026-12-16, Issue #60 で決定）。
 	// 無い予定は今の編集と同じく 404 にするため、予定の有無を見てから理由を決める
 	if (input.isClosingSlots && !isDayEventWriterRole(actor.role)) {
 		const found = await db
@@ -473,8 +473,9 @@ export async function updateDayEvent(
 		startTime: input.startTime,
 		endTime: input.endTime,
 	};
-	// 取消の DELETE は reservations が対象のため、予定を編集できるかは予定の行の副問い合わせで確かめる
-	const isEventEditable = exists(
+	// 取消の DELETE は reservations が対象のため、予定を編集できるかは予定の行の副問い合わせで確かめる。
+	// 外の行と結び付かない副問い合わせのため、予定の行の UPDATE の条件には使わない（使うと dayEvents の全行が対象になる。UPDATE は isEditableEvent）
+	const isEditableEventExisting = exists(
 		db.select({ id: dayEvents.id }).from(dayEvents).where(isEditableEvent),
 	);
 	// 文の並びと理由は createDayEvent の閉じる予定と同じ
@@ -506,7 +507,7 @@ export async function updateDayEvent(
 			db,
 			range,
 			{ cancelReservationIds: input.cancelReservationIds, now },
-			isEventEditable,
+			isEditableEventExisting,
 		),
 		// 4. 閉じる時間帯に予約が1つも残っていなければ保存する
 		updateDayEventRow(isClosingRangeVacant(db, range)),
