@@ -273,9 +273,11 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 
 ### 戻すとき
 
-`WRANGLER_SEND_METRICS=false bunx wrangler rollback` で1つ前のバージョンに戻せる。DB のマイグレーションは戻らないため、戻す先のコードが今の DB で動くかを確かめてから行う。
+次の順に行う。先に戻し先を選ぶと、待つ間に「Deploy」が新しいバージョンを出したとき、「1つ前」が変わってしまう。
 
-始める前に、Actions の「Deploy」に待ちの実行があれば取り消し、実行中のものは終わるのを待つ。残っていると、戻したあとに動いて本番を上書きする。
+1. Actions の「Deploy」に待ちの実行があれば取り消し、実行中のものは終わるのを待つ。残っていると、戻したあとに動いて本番を上書きする。戻し終わるまで、Release の公開や「Deploy」のやり直しもしない
+2. `WRANGLER_SEND_METRICS=false bunx wrangler deployments list` で、戻す先のバージョン ID を選ぶ。DB のマイグレーションは戻らないため、そのコードが今の DB で動くかを確かめる
+3. `WRANGLER_SEND_METRICS=false bunx wrangler rollback <バージョン ID>` で戻す
 
 戻したあとで直したものを出すときは、main に直しを入れて新しい Release を作る。古い Release の「Deploy」をやり直しても、より新しい Release があるため失敗する。
 
