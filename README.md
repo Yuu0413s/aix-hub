@@ -243,7 +243,7 @@ GitHub Actions が止まっているなど、自動デプロイが使えない�
 ```bash
 git switch main && git pull
 bun install
-WRANGLER_SEND_METRICS=false bun run deploy
+WRANGLER_SEND_METRICS=false bun run deploy --message "$(git rev-parse HEAD)"
 ```
 
 マージした内容によっては、デプロイの **前に** 次を行う。
@@ -276,9 +276,8 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 次の順に行う。先に戻し先を選ぶと、待つ間に「Deploy」が新しいバージョンを出したとき、「1つ前」が変わってしまう。
 
 1. Actions の「Deploy」に待ちの実行があれば取り消し、実行中のものは終わるのを待つ。残っていると、戻したあとに動いて本番を上書きする。戻し終わるまで、Release の公開や「Deploy」のやり直しもしない
-2. 戻す先のバージョン ID を調べる。DB のマイグレーションは戻らないため、そのコードが今の DB で動くかも確かめる
-   - Release からデプロイしたもの: その「Deploy」の実行を Actions で開き、「デプロイ」のステップのログに出る `Current Version ID` を見る
-   - 手でデプロイしたものと、90日たってログが消えたもの: `WRANGLER_SEND_METRICS=false bunx wrangler deployments list` の作成日時で見分ける（直近10件だけが出る。時刻は UTC で、日本時間より9時間遅い）
+2. `WRANGLER_SEND_METRICS=false bunx wrangler deployments list` を実行し、`Message` が戻したいコミットの SHA と同じバージョンの ID を調べる（直近10件だけが出る）。DB のマイグレーションは戻らないため、そのコードが今の DB で動くかも確かめる
+   - 一覧に無いときや、`Message` に SHA が無くどのコミットか分からないときは、この方法では戻さない。main で変更を取り消し、新しい Release を作る
 3. `WRANGLER_SEND_METRICS=false bunx wrangler rollback <バージョン ID>` で戻す
 
 戻したあとで直したものを出すときは、main に直しを入れて新しい Release を作る。古い Release の「Deploy」をやり直しても、より新しい Release があるため失敗する。
@@ -300,7 +299,7 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
    | `GEMINI_API_KEY` | 学年暦の読み取りに使う Gemini の API キー（Google AI Studio で作る）。使うモデルは秘密ではないため、`wrangler.jsonc` の `vars` の `GEMINI_MODEL` で決める |
 
    ```bash
-   WRANGLER_SEND_METRICS=false bun run deploy --secrets-file "$PWD/.dev.vars.first-deploy"
+   WRANGLER_SEND_METRICS=false bun run deploy --message "$(git rev-parse HEAD)" --secrets-file "$PWD/.dev.vars.first-deploy"
    ```
 
    出力に `aix-hub.yuu0413.com (custom domain)` が出れば成功。DNS レコードと証明書は Cloudflare が作る。`WRANGLER_SEND_METRICS=false bunx wrangler secret list` で6つの名前が並ぶことを確かめたら、`.dev.vars.first-deploy` を消す
