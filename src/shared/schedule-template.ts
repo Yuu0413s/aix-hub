@@ -10,7 +10,7 @@ export const SLOT_KINDS = [
 
 export type SlotKind = (typeof SLOT_KINDS)[number];
 
-// 日別の表で、予約者の欄に出す種類の名前。presentation は予約者名（空きなら「空き」）を出すため持たない
+// 日別の表で、予約者の欄に出す種類の名前。presentation は予約者名（予約が無ければ「空き」「受付終了」など）を出すため持たない
 export const SLOT_KIND_LABELS = {
 	break: "休憩",
 	teacher_share: "先生からの共有",

@@ -36,9 +36,11 @@ import {
 	isDayEventDeletableBy,
 } from "../services/day-event";
 import {
+	isNotStarted,
 	isReservationCancelableBy,
 	isSlotAcceptingReservation,
 	isSlotClosedByEvent,
+	isSlotStarted,
 } from "../services/reservation";
 import { validateParam, validateQuery } from "../validator";
 
@@ -47,6 +49,7 @@ export const daysRoutes = new Hono<AuthEnv>()
 	.get("/", validateQuery(monthDaysQuerySchema), async (c) => {
 		const { month } = c.req.valid("query");
 		const db = createDb(c.env.DATABASE_URL);
+		const now = currentTime();
 
 		const rows = await db
 			.select({
@@ -58,12 +61,14 @@ export const daysRoutes = new Hono<AuthEnv>()
 			.from(seminarDays)
 			// 枠が1つも無い開催日も 0 件として返すため、inner join ではなく left join にする。
 			// 予約のある枠は reserved・done のどちらでも数えない（過去の日に空きがあるように見せないため）。
-			// 枠を閉じる予定と重なる枠も数えない（予約できない枠を空きと見せると、カレンダーと日別の表が食い違うため）
+			// 枠を閉じる予定と重なる枠と、開始時刻を過ぎた枠も数えない（予約できない枠を空きと見せると、カレンダーと日別の表が食い違うため）。
+			// 開始前の条件を WHERE に書くと、開始前の枠が無い日（過ぎた開催日など）が一覧から消え、カレンダーから開けなくなるため、結合の条件に書く
 			.leftJoin(
 				slots,
 				and(
 					eq(slots.seminarDayId, seminarDays.id),
 					eq(slots.kind, "presentation"),
+					isNotStarted(now),
 					sql`not ${isSlotClosedByEvent()}`,
 					notExists(
 						db
@@ -174,6 +179,8 @@ async function findDayWithSlots(
 				startTime: slots.startTime,
 				endTime: slots.endTime,
 				kind: slots.kind,
+				// 予約できない理由が「開始時刻を過ぎた」なのかを、画面が見分けるために返す（isReservable は役割でも false になり、見分けられない）
+				isStarted: sql<boolean>`${isSlotStarted(now)}`,
 				// 予約できるか・取り消せるかの条件は、予約・取消の API と同じもの（services/reservation.ts）を使う
 				isSlotAccepting: sql<boolean>`${isSlotAcceptingReservation(now)}`,
 				reservationId: reservations.id,
@@ -242,6 +249,7 @@ async function findDayWithSlots(
 				startTime: row.startTime.slice(0, 5),
 				endTime: row.endTime.slice(0, 5),
 				kind: row.kind,
+				isStarted: row.isStarted,
 				isReservable: isUserAllowedToReserve && isSlotVacant,
 				isGuestReservable: isUserAllowedToReserveGuest && isSlotVacant,
 				// 予約があるかは予約の id で判定する（表示名は users の列が NULL を許すため、予約の有無の判定に使わない）

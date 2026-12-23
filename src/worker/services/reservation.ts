@@ -15,10 +15,10 @@ import type { Actor } from "./actor";
 // 枠・予約の状態で決まる「予約を受け付けるか」「取り消せるか」の条件は、ここの SQL にだけ書き、
 // 書き込み（INSERT / DELETE）と表示（日別の表 routes/days.ts の isReservable / isGuestReservable / isCancelable、マイページ routes/me.ts の isCancelable）の両方で使う。
 // 別々に書くと、片方だけ直したときに「押せるのに 409 になる」などのずれが起きるため。
-// 「開始したか」（isSlotStarted、マイページ routes/me.ts の isStarted）は表示でしか使わないが、
+// 「開始したか」（isSlotStarted、マイページ routes/me.ts と日別の表 routes/days.ts の isStarted）は表示でしか使わないが、
 // 予約・取消の「開始前」と境界がずれないよう、同じ isNotStarted から作るためここに置く。
 // 休止で消す予約（services/seminar-day.ts の updateSeminarDayStatus）と、編集できる枠（services/slot.ts の updateSlot）も、
-// 同じ isNotStarted で「開始前」を決める。
+// 同じ isNotStarted で「開始前」を決める。月のカレンダーの空き枠の数（routes/days.ts の GET /）も、同じ isNotStarted で開始時刻を過ぎた枠を除く。
 // 役割の変更で teacher にしたときに消す予約（services/user.ts の updateUserRole）と、卒業にしたときに消す予約
 // （services/grade-promotion.ts の executeGradePromotion）は、役割によらない isReservationUpcoming を使う。
 // 誰が予約できるか（役割・プロフィール）は shared/user-role.ts の RESERVER_ROLES と middleware/auth.ts の isReserver を共有する。
@@ -71,7 +71,8 @@ function lockSeminarDayOfSlot(db: Db, slotId: string) {
 		.for("share", { of: seminarDays });
 }
 
-// 枠の開始日時を過ぎたか（開始時刻ちょうども含む）。マイページで、「済」になる前の当日の予約を予約中から外すために使う。
+// 枠の開始日時を過ぎたか（開始時刻ちょうども含む）。マイページで「済」になる前の当日の予約を予約中から外すためと、
+// 日別の表で開始時刻を過ぎた空き枠に「受付終了」と出すために使う。
 // isNotStarted の否定にし、予約・取消の「開始前」と境界がずれないようにする。slots と seminarDays を結合したクエリの中で使う
 export function isSlotStarted(now: Date): SQL {
 	return sql`(not (${isNotStarted(now)}))`;

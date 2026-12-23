@@ -17,9 +17,9 @@ export function HomePage() {
 	// 無いときや形式が不正なときは、日本時間の今月を表示する
 	const [searchParams, setSearchParams] = useSearchParams();
 	const monthParam = searchParams.get("month");
-	const month = isMonth(monthParam)
-		? monthParam
-		: tokyoDate(new Date()).slice(0, 7);
+	// 表示月の既定値と、カレンダーの過ぎた日の判定に同じ値を使う（別々に作ると、日付をまたぐ瞬間に食い違うため）
+	const today = tokyoDate(new Date());
+	const month = isMonth(monthParam) ? monthParam : today.slice(0, 7);
 	const previousMonth = addMonths(month, -1);
 	const nextMonth = addMonths(month, 1);
 
@@ -60,6 +60,7 @@ export function HomePage() {
 					<MonthCalendar
 						key={month}
 						month={month}
+						today={today}
 						days={daysQuery.data?.days}
 						weekStart={weekStart}
 					/>

@@ -16,10 +16,13 @@ type CalendarDay = InferResponseType<
 // 前の月の開催日の印を残したまま、別の月を表示しないため
 export function MonthCalendar({
 	month,
+	today,
 	days,
 	weekStart,
 }: {
 	month: string;
+	// 今日の日付（日本時間、YYYY-MM-DD）
+	today: string;
 	days: CalendarDay[] | undefined;
 	weekStart: WeekStart;
 }) {
@@ -60,6 +63,22 @@ export function MonthCalendar({
 				{dates.map((date) => {
 					const dayNumber = Number(date.slice(8));
 					const day = daysByDate.get(date);
+
+					// 今日は、枠がすべて始まっていても過ぎた日にしない（日付が変わるまで、下のこれからの開催日の見た目のまま）
+					if (day?.status === "open" && date < today) {
+						return (
+							<Link
+								key={date}
+								to={`/days/${date}`}
+								aria-label={`${formatDate(date)} 終了した開催日`}
+								className="flex h-14 flex-col items-center justify-center rounded border border-line text-sm text-fg-muted hover:border-fg-muted"
+							>
+								<span>{dayNumber}</span>
+								{/* 休講日のマスと、色だけに頼らず見分けられるようにする */}
+								<span className="text-xs">終了</span>
+							</Link>
+						);
+					}
 
 					if (day?.status === "open") {
 						return (

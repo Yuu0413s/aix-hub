@@ -19,6 +19,15 @@ import { deleteSeminarDaysBetween } from "../../helpers/test-db";
 // ほかのテストが使っていない 2032 年にし、2032-03 の前後の月の境目も含める
 const TEST_RANGE = ["2032-02-01", "2032-04-30"] as const;
 
+// 空き枠の数・予約できるか・取り消せるかは API の現在時刻で決まるため、現在時刻を固定する（実際の日付によって結果が変わらないように）。
+// 2032-03-05 などの日はこれより後になる
+const NOW = new Date("2032-03-01T12:00:00+09:00");
+// 開始時刻を過ぎた枠を確かめるための過去の日（NOW より前）。TEST_RANGE の中にし、片付けを1回で済ませる
+const PAST_DAY = "2032-02-27";
+
+// 当日の途中の時刻。insertDay の枠（13:00 から10分ずつ）の2つ目がちょうど始まるときで、境目（開始時刻ちょうど）も確かめられる
+const SECOND_SLOT_START = new Date("2032-03-05T13:10:00+09:00");
+
 function request(path: string, cookie?: string) {
 	return app.request(path, { headers: cookie ? { cookie } : {} }, testEnv());
 }
@@ -27,9 +36,15 @@ describe("GET /api/days（テスト用 DB）", () => {
 	const testUsers = useTestUsers();
 	const { insertDay, insertUser, insertReservation, insertDayEvent } =
 		testData(testUsers);
+	let currentTimeSpy: Mock<typeof clock.currentTime>;
 
 	beforeEach(async () => {
+		currentTimeSpy = spyOn(clock, "currentTime").mockReturnValue(NOW);
 		await deleteSeminarDaysBetween(testUsers.db(), TEST_RANGE);
+	});
+
+	afterEach(() => {
+		currentTimeSpy.mockRestore();
 	});
 
 	async function signIn() {
@@ -208,6 +223,39 @@ describe("GET /api/days（テスト用 DB）", () => {
 		});
 	});
 
+	test("当日は、開始時刻を過ぎた枠（開始時刻ちょうどを含む）を空き枠の数に数えない", async () => {
+		currentTimeSpy.mockReturnValue(SECOND_SLOT_START);
+		const cookie = await signIn();
+		await insertDay("2032-03-05", {
+			kinds: ["presentation", "presentation", "presentation"],
+		});
+
+		const res = await request("/api/days?month=2032-03", cookie);
+
+		expect(await res.json()).toMatchObject({
+			days: [{ date: "2032-03-05", availableSlotCount: 1 }],
+		});
+	});
+
+	// 過ぎた日もカレンダーから日別の表を開けるよう、一覧からは消さない
+	test("今日より前の開催日は、予約の無い枠があっても、一覧に残して空き枠の数を 0 で返す", async () => {
+		const cookie = await signIn();
+		await insertDay(PAST_DAY, { kinds: ["presentation"] });
+
+		const res = await request("/api/days?month=2032-02", cookie);
+
+		expect(await res.json()).toEqual({
+			days: [
+				{
+					date: PAST_DAY,
+					status: "open",
+					closedReason: null,
+					availableSlotCount: 0,
+				},
+			],
+		});
+	});
+
 	test("枠が1つも無い開催日は、空き枠の数を 0 で返す", async () => {
 		const cookie = await signIn();
 		await insertDay("2032-03-19");
@@ -281,12 +329,6 @@ describe("GET /api/days（テスト用 DB）", () => {
 		expect(await res.json()).toEqual({ days: [] });
 	});
 });
-
-// 予約できるか・取り消せるかは API の現在時刻で決まるため、現在時刻を固定する（実際の日付によって結果が変わらないように）。
-// 2032-03-05 などの日はこれより後になる
-const NOW = new Date("2032-03-01T12:00:00+09:00");
-// 開始時刻を過ぎた枠を確かめるための過去の日（NOW より前）。TEST_RANGE の中にし、片付けを1回で済ませる
-const PAST_DAY = "2032-02-27";
 
 describe("GET /api/days/:date（テスト用 DB）", () => {
 	const testUsers = useTestUsers();
@@ -405,6 +447,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					startTime: "13:10",
 					endTime: "13:30",
 					kind: "teacher_share",
+					isStarted: false,
 					isReservable: false,
 					isGuestReservable: false,
 					reservation: null,
@@ -415,6 +458,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					startTime: "13:30",
 					endTime: "13:50",
 					kind: "presentation",
+					isStarted: false,
 					isReservable: true,
 					isGuestReservable: false,
 					reservation: null,
@@ -425,6 +469,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					startTime: "13:50",
 					endTime: "14:00",
 					kind: "break",
+					isStarted: false,
 					isReservable: false,
 					isGuestReservable: false,
 					reservation: null,
@@ -435,6 +480,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					startTime: "15:00",
 					endTime: "15:20",
 					kind: "unavailable",
+					isStarted: false,
 					isReservable: false,
 					isGuestReservable: false,
 					reservation: null,
@@ -573,6 +619,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 					startTime: "13:00",
 					endTime: "13:10",
 					kind: "presentation",
+					isStarted: false,
 					// 休止日は予約できない
 					isReservable: false,
 					isGuestReservable: false,
@@ -615,6 +662,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 	});
 
 	type SlotBody = {
+		isStarted: boolean;
 		isReservable: boolean;
 		isGuestReservable: boolean;
 		reservation: {
@@ -631,6 +679,43 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 		expect(res.status).toBe(200);
 		return ((await res.json()) as { slots: SlotBody[] }).slots;
 	}
+
+	describe("isStarted（開始時刻を過ぎたか）", () => {
+		test("当日は、開始時刻を過ぎた枠（開始時刻ちょうどを含む）で true、これからの枠で false を返す", async () => {
+			currentTimeSpy.mockReturnValue(SECOND_SLOT_START);
+			const cookie = await signIn();
+			await insertDay("2032-03-05", {
+				kinds: ["presentation", "presentation", "presentation"],
+			});
+
+			const slots = await fetchSlots("2032-03-05", cookie);
+
+			expect(slots.map((slot) => slot.isStarted)).toEqual([true, true, false]);
+		});
+
+		test("開始時刻を過ぎた枠に予約があれば、true と一緒に予約者名も返す", async () => {
+			const cookie = await signIn();
+			const slotIds = await insertDay(PAST_DAY, { kinds: ["presentation"] });
+			const userId = await insertUser("Shibata", "B3");
+			await insertReservation(idAt(slotIds, 0), userId);
+
+			const slots = await fetchSlots(PAST_DAY, cookie);
+
+			expect(slots).toMatchObject([
+				{ isStarted: true, reservation: { displayName: "Shibata" } },
+			]);
+		});
+
+		// 画面が isReservable の代わりに isStarted を使う理由。teacher は開始前の枠でも isReservable が false になる
+		test("teacher には、開始前の空き枠で isReservable が false でも、isStarted は false を返す", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			await insertDay("2032-03-05", { kinds: ["presentation"] });
+
+			const slots = await fetchSlots("2032-03-05", cookie);
+
+			expect(slots).toMatchObject([{ isReservable: false, isStarted: false }]);
+		});
+	});
 
 	describe("isReservable（予約できるか）", () => {
 		test("予約済みの枠は false を返す", async () => {
