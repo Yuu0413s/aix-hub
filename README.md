@@ -243,6 +243,7 @@ GitHub Actions が止まっているなど、自動デプロイが使えない�
 ```bash
 git switch main && git pull
 bun install
+git status --porcelain   # 何も出なければ次へ。何か出たら、コミットに無い変更が本番に出るので、片付けてからやり直す
 WRANGLER_SEND_METRICS=false bun run deploy --message "$(git rev-parse HEAD)"
 ```
 
@@ -279,7 +280,7 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 2. `WRANGLER_SEND_METRICS=false bunx wrangler deployments list` を実行し、`Message` が戻したいコミットの SHA と同じバージョンの ID を調べる（直近10件だけが出る）。DB のマイグレーションは戻らないため、そのコードが今の DB で動くかも確かめる
    - 同じ SHA のものが複数あるときは、バージョンの `Created` がいちばん新しいものを選ぶ。古いものは secret の値が違うことがある
    - 一覧に無いときや、`Message` に SHA が無くどのコミットか分からないときは、この方法では戻さない。main で変更を取り消し、新しい Release を作る
-3. `WRANGLER_SEND_METRICS=false bunx wrangler rollback <バージョン ID>` を、自分のターミナルで直接実行して戻す（パイプなどの非対話で動かすと、次の確認を待たずに進む）。`The following secrets have changed` と確認が出たら、続けると secret も当時の値に戻る（Enter だけでも続く）。今の値のまま使うなら Ctrl+C でやめ、main で変更を取り消して新しい Release を作る
+3. `CI=false WRANGLER_SEND_METRICS=false bunx wrangler rollback <バージョン ID>` を、自分のターミナルで直接実行して戻す（パイプなどの非対話で動かすと、次の確認を待たずに進む。`CI=false` は、環境変数 `CI` が設定されていても確認を待たせるため）。`The following secrets have changed` と確認が出たら、続けると secret も当時の値に戻る（Enter だけでも続く）。今の値のまま使うなら Ctrl+C でやめ、main で変更を取り消して新しい Release を作る
 
 戻したあとで直したものを出すときは、main に直しを入れて新しい Release を作る。古い Release の「Deploy」をやり直しても、より新しい Release があるため失敗する。
 
@@ -287,7 +288,7 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 
 本番は 2026-11-15 に作った。Cloudflare のアカウントや Neon のプロジェクトを移すなど、作り直すときは次の順に行う。
 
-1. **準備する**: main を最新にして `bun install` し、`WRANGLER_SEND_METRICS=false bunx wrangler login` と `bunx wrangler whoami` でアカウントを確かめる。「[手でデプロイする](#手でデプロイする自動デプロイが使えないとき)」と同じく、main の最新のコミットの CI が成功していることと、Actions の「Deploy」に待ちや実行中の実行が残っていないことも確かめる（残っていると、手順3のあとに動いて本番が古いコードに戻ることがある）
+1. **準備する**: main を最新にして `bun install` し、`git status --porcelain` で何も出ない（コミットに無い変更が残っていない）ことを確かめる。`WRANGLER_SEND_METRICS=false bunx wrangler login` と `bunx wrangler whoami` でアカウントも確かめる。「[手でデプロイする](#手でデプロイする自動デプロイが使えないとき)」と同じく、main の最新のコミットの CI が成功していることと、Actions の「Deploy」に待ちや実行中の実行が残っていないことも確かめる（残っていると、手順3のあとに動いて本番が古いコードに戻ることがある）
 2. **本番 DB にマイグレーションを適用する**: 上の「本番 DB にマイグレーションを適用する」と同じ
 3. **secret を書いたファイルを作り、一緒にデプロイする**: `.dev.vars.first-deploy` に次の6つを `キー=値` の形で書く（`.gitignore` の対象なので git に入らない）。`wrangler.jsonc` の `secrets.required` があるため、secret が無いままデプロイすると失敗する
 
