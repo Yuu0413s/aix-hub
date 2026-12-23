@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
-import { addMonths, isMonth, tokyoDate } from "../../shared/date";
+import { addMonths, isMonth } from "../../shared/date";
 import { AnnouncementSection } from "../components/announcement-section";
 import { Button } from "../components/button";
 import { TEXT_LINK_CLASS } from "../components/class-names";
 import { MonthCalendar } from "../components/month-calendar";
 import { formatMonth } from "../lib/format-date";
 import { monthDaysQueryOptions } from "../lib/month-days-query";
+import { useToday } from "../lib/today";
 import { useWeekStart } from "../lib/week-start";
 
 export function HomePage() {
@@ -18,7 +19,7 @@ export function HomePage() {
 	const [searchParams, setSearchParams] = useSearchParams();
 	const monthParam = searchParams.get("month");
 	// 表示月の既定値と、カレンダーの過ぎた日の判定に同じ値を使う（別々に作ると、日付をまたぐ瞬間に食い違うため）
-	const today = tokyoDate(new Date());
+	const today = useToday();
 	const month = isMonth(monthParam) ? monthParam : today.slice(0, 7);
 	const previousMonth = addMonths(month, -1);
 	const nextMonth = addMonths(month, 1);
