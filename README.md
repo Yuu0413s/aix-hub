@@ -78,12 +78,14 @@ aix-hub/
 
 ### 手順
 
+次を1行ずつ実行する。`cp` で作った `.dev.vars` は、下の表のとおりに各キーを書き換えてから先に進む。`bun run db:migrate` は、開発用 DB にテーブルを作る。
+
 ```bash
 git clone https://github.com/Yuu0413s/aix-hub.git
 cd aix-hub
 bun install
-cp .dev.vars.example .dev.vars   # 各キーを書き換える（下記）
-bun run db:migrate               # 開発用 DB にテーブルを作る
+cp .dev.vars.example .dev.vars
+bun run db:migrate
 bun run dev
 ```
 
@@ -246,11 +248,7 @@ bun install
 git status --porcelain
 ```
 
-最後のコマンドで何も出ないことを確かめる。何か出たら、コミットに無い変更が本番に出るので、片付けてからやり直す。何も出なければデプロイする。
-
-```bash
-WRANGLER_SEND_METRICS=false bun run deploy --message "$(git rev-parse HEAD)"
-```
+最後のコマンドで何も出ないことを確かめる。何か出たら、コミットに無い変更が本番に出るので、片付けてからやり直す。
 
 マージした内容によっては、デプロイの **前に** 次を行う。
 
@@ -259,18 +257,26 @@ WRANGLER_SEND_METRICS=false bun run deploy --message "$(git rev-parse HEAD)"
 | `drizzle/` にマイグレーションが増えた | 本番 DB にマイグレーションを適用する（下の「本番 DB にマイグレーションを適用する」）。先にデプロイすると、新しいコードがまだ無い列やテーブルを読みにいくため |
 | `src/worker/env.ts` の `Bindings` に秘密の値のキーが増えた | `wrangler.jsonc` の `secrets.required` にもキーがあることを確かめ、`wrangler secret put <キー>` で本番の値を登録する（登録していないとデプロイが失敗する。`wrangler.jsonc` の `vars` にある秘密でない値は、デプロイで一緒に出るため登録しない） |
 
+終わったらデプロイする。
+
+```bash
+WRANGLER_SEND_METRICS=false bun run deploy --message "$(git rev-parse HEAD)"
+```
+
 デプロイ後、https://aix-hub.yuu0413.com/api/health/db が `{"status":"ok"}` を返し、ログインできることを確かめる。
 
 自動デプロイが使えるようになったら、ほかの実行をやり直す前に、手でデプロイしたコミット（またはそれより新しい main のコミット）の Release を公開する。「より新しい Release が無いか」の確認は Release どうしでしか比べないため、公開しないと、古い Release の実行が動いたときに本番が古いコードに戻る。
 
 ### 本番 DB にマイグレーションを適用する
 
-`bun run db:migrate` は `.dev.vars`（開発用 DB）を読むので使わない。Neon の「Connect」で Branch を **production** にして接続文字列をコピーし、次のように渡す。
+`bun run db:migrate` は `.dev.vars`（開発用 DB）を読むので使わない。Neon の「Connect」で Branch を **production** にして接続文字列をコピーする。
+
+次を1行ずつ実行する。最初の `read` は zsh の書き方で、接続文字列を貼り付けて Enter を押す（入力は画面と履歴に残らない）。`echo` は文字数だけを出す。0 なら値が入っていないので、`read` からやり直す。
 
 ```bash
-read -s "DATABASE_URL?本番の接続文字列: "   # zsh の書き方。貼り付けて Enter。入力は画面と履歴に残らない
+read -s "DATABASE_URL?本番の接続文字列: "
 export DATABASE_URL
-echo ${#DATABASE_URL}                         # 文字数だけを出す。0 なら値が入っていないので read からやり直す
+echo ${#DATABASE_URL}
 bunx drizzle-kit migrate
 unset DATABASE_URL
 ```
