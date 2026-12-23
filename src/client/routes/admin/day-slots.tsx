@@ -242,7 +242,11 @@ export function AdminDaySlotsPage() {
 							))}
 						</ul>
 					) : (
-						<p className="mt-2 text-sm text-fg-muted">この日の枠はありません</p>
+						<p className="mt-2 text-sm text-fg-muted">
+							{data.day.status === "uncreated"
+								? "まだ開催日になっていません"
+								: "この日の枠はありません"}
+						</p>
 					)}
 				</>
 			)}
