@@ -9,7 +9,7 @@ import {
 } from "bun:test";
 import { eq } from "drizzle-orm";
 import * as clock from "../../../src/worker/clock";
-import { users } from "../../../src/worker/db/schema";
+import { seminarDays, users } from "../../../src/worker/db/schema";
 import { app } from "../../../src/worker/index";
 import { signInAsNewUser, testEnv, useTestUsers } from "../../helpers/sign-in";
 import { idAt, testData } from "../../helpers/test-data";
@@ -151,6 +151,7 @@ describe("GET /api/days（テスト用 DB）", () => {
 					status: "open",
 					closedReason: null,
 					availableSlotCount: 2,
+					isEventExisting: false,
 				},
 			],
 		});
@@ -173,6 +174,7 @@ describe("GET /api/days（テスト用 DB）", () => {
 					status: "open",
 					closedReason: null,
 					availableSlotCount: 2,
+					isEventExisting: false,
 				},
 			],
 		});
@@ -251,6 +253,7 @@ describe("GET /api/days（テスト用 DB）", () => {
 					status: "open",
 					closedReason: null,
 					availableSlotCount: 0,
+					isEventExisting: false,
 				},
 			],
 		});
@@ -269,6 +272,7 @@ describe("GET /api/days（テスト用 DB）", () => {
 					status: "open",
 					closedReason: null,
 					availableSlotCount: 0,
+					isEventExisting: false,
 				},
 			],
 		});
@@ -291,6 +295,7 @@ describe("GET /api/days（テスト用 DB）", () => {
 					status: "closed",
 					closedReason: "大学祭",
 					availableSlotCount: 0,
+					isEventExisting: false,
 				},
 			],
 		});
@@ -313,6 +318,60 @@ describe("GET /api/days（テスト用 DB）", () => {
 					status: "open",
 					closedReason: null,
 					availableSlotCount: 1,
+					isEventExisting: false,
+				},
+			],
+		});
+	});
+
+	test("予定のある日は、開催日でも休止日でも isEventExisting が true、予定の無い日は false", async () => {
+		const cookie = await signIn();
+		const authorId = await insertUser("森谷", null, "teacher");
+		await insertDay("2032-03-05");
+		await insertDay("2032-03-12", { status: "closed" });
+		await insertDay("2032-03-19");
+		for (const date of ["2032-03-05", "2032-03-12"]) {
+			await insertDayEvent({
+				date,
+				authorId,
+				startTime: "13:30",
+				endTime: "15:00",
+			});
+		}
+
+		const res = await request("/api/days?month=2032-03", cookie);
+
+		expect(await res.json()).toMatchObject({
+			days: [
+				{ date: "2032-03-05", isEventExisting: true },
+				{ date: "2032-03-12", isEventExisting: true },
+				{ date: "2032-03-19", isEventExisting: false },
+			],
+		});
+	});
+
+	test("予定が2件ある開催日でも、空き枠の数は枠の数のまま増えない", async () => {
+		const cookie = await signIn();
+		const authorId = await insertUser("森谷", null, "teacher");
+		await insertDay("2032-03-05", { kinds: ["presentation", "presentation"] });
+		for (const title of ["研究室会議", "教授会"]) {
+			await insertDayEvent({
+				date: "2032-03-05",
+				authorId,
+				startTime: "18:40",
+				endTime: "20:00",
+				title,
+			});
+		}
+
+		const res = await request("/api/days?month=2032-03", cookie);
+
+		expect(await res.json()).toMatchObject({
+			days: [
+				{
+					date: "2032-03-05",
+					availableSlotCount: 2,
+					isEventExisting: true,
 				},
 			],
 		});
@@ -402,6 +461,53 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 			error: { code: "SEMINAR_DAY_NOT_FOUND" },
 		});
 	});
+
+	test.each(["teacher", "admin"] as const)(
+		"開催日の行が無い先の金曜は、%s には uncreated の空の表を返し、開いただけでは開催日はできない",
+		async (role) => {
+			// 6回目の金曜。Cron が作る4回分（2032-03-26 まで）より先
+			const date = "2032-04-09";
+			const { cookie } = await signInWithProfile(role);
+
+			const res = await request(`/api/days/${date}`, cookie);
+
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({
+				day: {
+					date,
+					status: "uncreated",
+					closedReason: null,
+					isEventCreatable: true,
+				},
+				slots: [],
+				events: [],
+			});
+			const days = await testUsers
+				.db()
+				.select({ id: seminarDays.id })
+				.from(seminarDays)
+				.where(eq(seminarDays.date, date));
+			expect(days).toEqual([]);
+		},
+	);
+
+	test.each([
+		["今日より前の金曜", PAST_DAY],
+		["金曜でない日", "2032-04-08"],
+		["今月を含めて14か月目の金曜", "2033-04-01"],
+	])(
+		"開催日の行が無い%sは、teacher にも 404 と SEMINAR_DAY_NOT_FOUND を返す",
+		async (_, date) => {
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await request(`/api/days/${date}`, cookie);
+
+			expect(res.status).toBe(404);
+			expect(await res.json()).toMatchObject({
+				error: { code: "SEMINAR_DAY_NOT_FOUND" },
+			});
+		},
+	);
 
 	test("開催日の枠を開始時刻の順に、時刻を HH:MM で返す。presentation 以外の枠も返す", async () => {
 		const cookie = await signIn();
@@ -1197,7 +1303,7 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 			expect(events.map((event) => event.id)).toEqual([id]);
 		});
 
-		test("今日以降の開催中の日の予定は、作成者には isEditable と isDeletable が true", async () => {
+		test("今日以降の日の予定は、作成者には isEditable と isDeletable が true", async () => {
 			const { cookie, userId } = await signInWithProfile("teacher");
 			// 今日（NOW の日付）と、今日より後の日
 			await insertDay("2032-03-01");
@@ -1296,28 +1402,39 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 			]);
 		});
 
-		test.each([
-			["今日より前の日", PAST_DAY, "open"],
-			["休止日", "2032-03-05", "closed"],
-		] as const)(
-			"%sの予定は、作成者にも isEditable が false で、isDeletable は true",
-			async (_, date, status) => {
-				const { cookie, userId } = await signInWithProfile("teacher");
-				await insertDay(date, { status });
-				await insertDayEvent({
-					date,
-					authorId: userId,
-					startTime: "13:30",
-					endTime: "15:00",
-				});
+		test("今日より前の日の予定は、作成者にも isEditable が false で、isDeletable は true", async () => {
+			const { cookie, userId } = await signInWithProfile("teacher");
+			await insertDay(PAST_DAY);
+			await insertDayEvent({
+				date: PAST_DAY,
+				authorId: userId,
+				startTime: "13:30",
+				endTime: "15:00",
+			});
 
-				const { events } = await fetchDay(date, cookie);
+			const { events } = await fetchDay(PAST_DAY, cookie);
 
-				expect(events).toEqual([
-					expect.objectContaining({ isEditable: false, isDeletable: true }),
-				]);
-			},
-		);
+			expect(events).toEqual([
+				expect.objectContaining({ isEditable: false, isDeletable: true }),
+			]);
+		});
+
+		test("休止日の予定も、作成者には isEditable と isDeletable が true", async () => {
+			const { cookie, userId } = await signInWithProfile("teacher");
+			await insertDay("2032-03-05", { status: "closed" });
+			await insertDayEvent({
+				date: "2032-03-05",
+				authorId: userId,
+				startTime: "13:30",
+				endTime: "15:00",
+			});
+
+			const { events } = await fetchDay("2032-03-05", cookie);
+
+			expect(events).toEqual([
+				expect.objectContaining({ isEditable: true, isDeletable: true }),
+			]);
+		});
 
 		test("休講日も予定を返す", async () => {
 			const cookie = await signIn();
@@ -1339,20 +1456,28 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 		});
 
 		test.each([
-			["teacher・今日", "teacher", "2032-03-01"],
-			["teacher・今日より後", "teacher", "2032-03-05"],
-			["admin・今日より後", "admin", "2032-03-05"],
-		] as const)(
-			"今日以降の開催中の日は、%sで isEventCreatable が true",
-			async (_, role, date) => {
-				const { cookie } = await signInWithProfile(role);
-				await insertDay(date);
+			["teacher・今日より後の開催日", "teacher", "open"],
+			["admin・今日より後の開催日", "admin", "open"],
+			["teacher・今日より後の休止日", "teacher", "closed"],
+		] as const)("%sは isEventCreatable が true", async (_, role, status) => {
+			const { cookie } = await signInWithProfile(role);
+			await insertDay("2032-03-05", { status });
 
-				const { day } = await fetchDay(date, cookie);
+			const { day } = await fetchDay("2032-03-05", cookie);
 
-				expect(day.isEventCreatable).toBe(true);
-			},
-		);
+			expect(day.isEventCreatable).toBe(true);
+		});
+
+		test("teacher・今日の開催日は isEventCreatable が true", async () => {
+			// 予定を入れられるのは金曜だけのため、今日を金曜にする
+			currentTimeSpy.mockReturnValue(new Date("2032-03-05T12:00:00+09:00"));
+			const { cookie } = await signInWithProfile("teacher");
+			await insertDay("2032-03-05");
+
+			const { day } = await fetchDay("2032-03-05", cookie);
+
+			expect(day.isEventCreatable).toBe(true);
+		});
 
 		test("student は、自分の予定がある日でも isEventCreatable が false", async () => {
 			const { cookie, userId } = await signInWithProfile("student");
@@ -1369,20 +1494,14 @@ describe("GET /api/days/:date（テスト用 DB）", () => {
 			expect(day.isEventCreatable).toBe(false);
 		});
 
-		test.each([
-			["今日より前の日", PAST_DAY, "open"],
-			["休止日", "2032-03-05", "closed"],
-		] as const)(
-			"%sは、teacher でも isEventCreatable が false",
-			async (_, date, status) => {
-				const { cookie } = await signInWithProfile("teacher");
-				await insertDay(date, { status });
+		test("今日より前の日は、teacher でも isEventCreatable が false", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			await insertDay(PAST_DAY);
 
-				const { day } = await fetchDay(date, cookie);
+			const { day } = await fetchDay(PAST_DAY, cookie);
 
-				expect(day.isEventCreatable).toBe(false);
-			},
-		);
+			expect(day.isEventCreatable).toBe(false);
+		});
 
 		test("プロフィール未登録の teacher は isEventCreatable が false", async () => {
 			const { cookie, userId } = await signInWithProfile("teacher");

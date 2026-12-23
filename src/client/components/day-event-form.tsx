@@ -4,7 +4,6 @@ import {
 	DAY_EVENT_MEMO_MAX_LENGTH,
 	DAY_EVENT_TITLE_MAX_LENGTH,
 	dayEventInputProblem,
-	dayEventTimeOptions,
 } from "../../shared/day-event";
 import { countCharacters } from "../../shared/profile";
 import { api, isClientError } from "../lib/api";
@@ -18,7 +17,7 @@ import { Button } from "./button";
 import { INPUT_CLASS } from "./class-names";
 import { ConfirmDialog } from "./confirm-dialog";
 import type { DayEvent } from "./day-event-item";
-import { type DaySlot, reserverName } from "./day-slot-table";
+import { reserverName } from "./day-slot-table";
 
 // 確認ダイアログで確かめている、取り消される予約の一覧。
 // isResent は「はい」で送り直した結果の一覧か（確認のあとに新しい予約が入ったと知らせるため）
@@ -48,24 +47,21 @@ function CharacterCount({
 	);
 }
 
-// 予定を入れる・編集する入力欄（日別の表の上に開く）。全体連絡の入力欄と同じく <dialog> には入れない（表の時刻を見ながら選べるように）
+// 予定を入れる・編集する入力欄（日別の表の上に開く）。全体連絡の入力欄と同じく <dialog> には入れない（表の時刻を見ながら入れられるように）
 export function DayEventForm({
 	date,
-	slots,
 	event,
 	onDone,
 	onCancel,
 }: {
 	date: string;
-	// 開始・終了の選択肢を作る、その日の枠
-	slots: DaySlot[];
 	// 編集する予定。新しく入れるときは null
 	event: DayEvent | null;
 	// 保存して表を取り直したあとに呼ぶ
 	onDone: () => void;
 	onCancel: () => void;
 }) {
-	// 新しく入れるときは時刻を空から始め、利用者に選ばせる（見ていない時刻に予定が入らないよう、勝手に選ばない）
+	// 新しく入れるときは時刻を空から始め、利用者に入れさせる（見ていない時刻に予定が入らないよう、勝手に決めない）
 	const [startTime, setStartTime] = useState(event?.startTime ?? "");
 	const [endTime, setEndTime] = useState(event?.endTime ?? "");
 	const [title, setTitle] = useState(event?.title ?? "");
@@ -75,7 +71,6 @@ export function DayEventForm({
 	const [isClosingSlots, setIsClosingSlots] = useState(
 		event?.isClosingSlots ?? true,
 	);
-	const timeOptions = dayEventTimeOptions(slots, event);
 	const [pendingConflict, setPendingConflict] =
 		useState<PendingConflict | null>(null);
 
@@ -166,7 +161,7 @@ export function DayEventForm({
 
 	const problem = dayEventInputProblem({ startTime, endTime, title, memo });
 	const isSaving = saveMutation.isPending;
-	// 書き始める前（タイトルが空）から「開始時刻を選んでください」などを赤で出さないよう、タイトルが空の間は理由を出さない
+	// 書き始める前（タイトルが空）から「開始時刻を入力してください」などを赤で出さないよう、タイトルが空の間は理由を出さない
 	// （全体連絡の入力欄で、本文が空の間は出さないのと同じ）。送るボタンは理由がある間ずっと押せない
 	const visibleProblem = title.trim() === "" ? null : problem;
 
@@ -191,40 +186,28 @@ export function DayEventForm({
 			<fieldset>
 				<legend className="text-sm font-bold">時間帯</legend>
 				<div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-					<select
+					<input
+						type="time"
 						aria-label="開始時刻"
 						value={startTime}
 						onChange={(changeEvent) => setStartTime(changeEvent.target.value)}
 						required
 						disabled={isSaving}
 						className={`px-2 py-1 tabular-nums ${INPUT_CLASS}`}
-					>
-						<option value="">開始</option>
-						{timeOptions.startTimes.map((time) => (
-							<option key={time} value={time}>
-								{time}
-							</option>
-						))}
-					</select>
+					/>
 					〜
-					<select
+					<input
+						type="time"
 						aria-label="終了時刻"
 						value={endTime}
 						onChange={(changeEvent) => setEndTime(changeEvent.target.value)}
 						required
 						disabled={isSaving}
 						className={`px-2 py-1 tabular-nums ${INPUT_CLASS}`}
-					>
-						<option value="">終了</option>
-						{timeOptions.endTimes.map((time) => (
-							<option key={time} value={time}>
-								{time}
-							</option>
-						))}
-					</select>
+					/>
 				</div>
 				<p className="mt-1 text-xs text-fg-muted">
-					その日の枠の開始・終了の時刻から選びます
+					枠に無い時刻も入れられます。枠と一部だけ重なるときも、その枠の予定になります
 				</p>
 			</fieldset>
 

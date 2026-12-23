@@ -1,3 +1,4 @@
+import { addMonths, isFriday } from "./date";
 import { countCharacters } from "./profile";
 
 // 日別の表の予定（Issue #59）の決まりのうち、画面でも使うもの。
@@ -8,6 +9,26 @@ import { countCharacters } from "./profile";
 // 表のセルに出すため、学会名・全体連絡（100・1000 文字）より短くする
 export const DAY_EVENT_TITLE_MAX_LENGTH = 50;
 export const DAY_EVENT_MEMO_MAX_LENGTH = 500;
+
+// 今月を含めて何か月分の日に予定を入れられるか（12月なら翌年の12月まで。2026-12-23, Issue #66 で決定）。
+// 予定を入れると開催日と枠も作るため、年を打ち間違えた日付で何年も先の開催日を作らないよう、上限を置く。
+// 全体連絡（announcement.ts の ANNOUNCEMENT_SELECTABLE_MONTH_COUNT）と今は同じ値だが、片方を変えたときにもう片方まで変わらないよう分ける
+export const DAY_EVENT_CREATABLE_MONTH_COUNT = 13;
+
+// 予定を入れられる範囲より先の日か。date と today は YYYY-MM-DD
+export function isDayEventDateTooFar(date: string, today: string): boolean {
+	const lastMonth = addMonths(
+		today.slice(0, 7),
+		DAY_EVENT_CREATABLE_MONTH_COUNT - 1,
+	);
+	return date.slice(0, 7) > lastMonth;
+}
+
+// 予定を入れられる日か（今日以降の金曜で、上の範囲の中）。開催日の行の有無と休止は問わない（行が無ければ、予定と一緒に作る）。
+// API の isEventCreatable とカレンダーの押せる日で同じものを使い、「押せるのに入れられない」を防ぐ
+export function isDayEventDateCreatable(date: string, today: string): boolean {
+	return isFriday(date) && date >= today && !isDayEventDateTooFar(date, today);
+}
 
 // 時刻は HH:MM。文字列のままで時刻の順に比べられる。
 // 型は時刻の2つの項目だけを求める（shared から画面の型 DaySlot・DayEvent を参照しないため）
@@ -103,30 +124,6 @@ export function buildEventCells<E extends TimeRange>(
 	return { cells, outsideEvents };
 }
 
-function sortedUnique(times: string[]) {
-	return [...new Set(times)].sort();
-}
-
-// 入力欄の開始・終了の選択肢。開始は枠の開始時刻、終了は枠の終了時刻から選ぶ（2026-12-14, Issue #59 で決定）。
-// current は編集中の予定の時刻（新しく入れるときは null）。枠の時刻があとで変わって一覧に無くなっていても足す。
-// 足さないと <select> が先頭の時刻を出し、触っていない時刻が黙って変わるため。
-// 終了の選択肢を開始より後に絞らないのは、開始を変えるたびに終了の選択が消えるため（前後は dayEventInputProblem で止める）
-export function dayEventTimeOptions(
-	slots: readonly TimeRange[],
-	current: TimeRange | null,
-): { startTimes: string[]; endTimes: string[] } {
-	const startTimes = slots.map((slot) => slot.startTime);
-	const endTimes = slots.map((slot) => slot.endTime);
-	if (current) {
-		startTimes.push(current.startTime);
-		endTimes.push(current.endTime);
-	}
-	return {
-		startTimes: sortedUnique(startTimes),
-		endTimes: sortedUnique(endTimes),
-	};
-}
-
 // 入力欄で、送る前に止める理由。無ければ null。サーバーでも確かめるが、送る前に分かるものはここで知らせる。
 // 長さはサーバーと同じく、前後の空白を除いてから数える（shared/schemas.ts の dayEventValues）
 export function dayEventInputProblem({
@@ -141,10 +138,10 @@ export function dayEventInputProblem({
 	memo: string;
 }): string | null {
 	if (startTime === "") {
-		return "開始時刻を選んでください";
+		return "開始時刻を入力してください";
 	}
 	if (endTime === "") {
-		return "終了時刻を選んでください";
+		return "終了時刻を入力してください";
 	}
 	if (startTime >= endTime) {
 		return "終了時刻は開始時刻より後にしてください";

@@ -3,7 +3,7 @@ import {
 	buildEventCells,
 	closingEventsOfSlot,
 	dayEventInputProblem,
-	dayEventTimeOptions,
+	isDayEventDateCreatable,
 	isSlotOverlappingEvent,
 } from "../../src/shared/day-event";
 
@@ -217,37 +217,22 @@ describe("buildEventCells", () => {
 	});
 });
 
-describe("dayEventTimeOptions", () => {
-	test("枠の開始時刻と終了時刻を、それぞれ重複を除いて昇順に返す", () => {
-		// 並び順と重複の除き方を確かめるため、順不同で、同じ時刻を2回含めて渡す
-		const slots = [
-			slot("13:50", "14:00"),
-			slot("13:30", "13:50"),
-			slot("13:30", "13:40"),
-		];
-
-		expect(dayEventTimeOptions(slots, null)).toEqual({
-			startTimes: ["13:30", "13:50"],
-			endTimes: ["13:40", "13:50", "14:00"],
-		});
+describe("isDayEventDateCreatable", () => {
+	test.each([
+		["4週より先の金曜", "2027-01-22", "2026-12-22"],
+		["4週より先の月末の金曜", "2027-01-29", "2026-12-22"],
+		["今日（金曜）", "2041-03-15", "2041-03-15"],
+		["今月を含めて13か月目の最後の金曜", "2042-03-28", "2041-03-14"],
+	])("%sには入れられる", (_, date, today) => {
+		expect(isDayEventDateCreatable(date, today)).toBe(true);
 	});
 
-	test("編集中の予定の時刻が枠の時刻に無ければ、選択肢に足して昇順に並べる", () => {
-		const slots = [slot("13:30", "13:50"), slot("13:50", "14:10")];
-
-		expect(dayEventTimeOptions(slots, eventTime("13:40", "14:00"))).toEqual({
-			startTimes: ["13:30", "13:40", "13:50"],
-			endTimes: ["13:50", "14:00", "14:10"],
-		});
-	});
-
-	test("編集中の予定の時刻が枠の時刻にあれば、二重に足さない", () => {
-		const slots = [slot("13:30", "13:50"), slot("13:50", "14:10")];
-
-		expect(dayEventTimeOptions(slots, eventTime("13:30", "14:10"))).toEqual({
-			startTimes: ["13:30", "13:50"],
-			endTimes: ["13:50", "14:10"],
-		});
+	test.each([
+		["今日より前の金曜", "2041-03-08", "2041-03-14"],
+		["金曜でない日", "2041-03-16", "2041-03-14"],
+		["今月を含めて14か月目の最初の金曜", "2042-04-04", "2041-03-14"],
+	])("%sには入れられない", (_, date, today) => {
+		expect(isDayEventDateCreatable(date, today)).toBe(false);
 	});
 });
 
@@ -273,12 +258,12 @@ describe("dayEventInputProblem", () => {
 		expect(problemOf()).toBeNull();
 	});
 
-	test("開始時刻が選ばれていなければ止める", () => {
-		expect(problemOf({ startTime: "" })).toBe("開始時刻を選んでください");
+	test("開始時刻が入っていなければ止める", () => {
+		expect(problemOf({ startTime: "" })).toBe("開始時刻を入力してください");
 	});
 
-	test("終了時刻が選ばれていなければ止める", () => {
-		expect(problemOf({ endTime: "" })).toBe("終了時刻を選んでください");
+	test("終了時刻が入っていなければ止める", () => {
+		expect(problemOf({ endTime: "" })).toBe("終了時刻を入力してください");
 	});
 
 	test.each([

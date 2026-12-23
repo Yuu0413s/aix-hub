@@ -2,9 +2,11 @@ import type { InferResponseType } from "hono/client";
 import { useState } from "react";
 import { Link } from "react-router";
 import { daysInMonth, utcMidnight } from "../../shared/date";
+import { isDayEventDateCreatable } from "../../shared/day-event";
 import type { api } from "../lib/api";
 import { formatDate, WEEKDAY_LABELS } from "../lib/format-date";
 import type { WeekStart } from "../lib/week-start";
+import { TEXT_LINK_CLASS } from "./class-names";
 
 // 1日分の形は、GET /api/days の成功時のレスポンスの型から作る（手で書くと、API を変えたときに食い違うため）
 type CalendarDay = InferResponseType<
@@ -19,12 +21,15 @@ export function MonthCalendar({
 	today,
 	days,
 	weekStart,
+	isEventCreationAllowed,
 }: {
 	month: string;
 	// 今日の日付（日本時間、YYYY-MM-DD）
 	today: string;
 	days: CalendarDay[] | undefined;
 	weekStart: WeekStart;
+	// 予定を入れる入口（空の金曜の「＋予定」と、休講日の「予定を入れる」）を出してよいか。日付ごとに入れられるかは、ここで決める
+	isEventCreationAllowed: boolean;
 }) {
 	// 日付だけを持ち、表示のたびに最新の days から引き直す。
 	// 日のデータを丸ごと持つと、取り直しで休講が取り消されても、古い理由が出たままになるため
@@ -116,6 +121,26 @@ export function MonthCalendar({
 						);
 					}
 
+					// 開催日の行が無い日。予定を入れられる人だけが、入れるために押せる（ほかの人には開いても見るものが無い）。
+					// days が無い間は、開催日の行があるか分からないため出さない
+					if (
+						days &&
+						isEventCreationAllowed &&
+						isDayEventDateCreatable(date, today)
+					) {
+						return (
+							<Link
+								key={date}
+								to={`/days/${date}`}
+								aria-label={`${formatDate(date)} 予定を入れる`}
+								className="flex h-14 flex-col items-center justify-center rounded border border-transparent text-sm text-fg-muted hover:border-fg-muted"
+							>
+								<span>{dayNumber}</span>
+								<span className="text-xs">＋予定</span>
+							</Link>
+						);
+					}
+
 					return (
 						<div
 							key={date}
@@ -133,6 +158,18 @@ export function MonthCalendar({
 					{selectedDay.closedReason
 						? `：${selectedDay.closedReason}`
 						: "（理由は登録されていません）"}
+					{(selectedDay.isEventExisting ||
+						(isEventCreationAllowed &&
+							isDayEventDateCreatable(selectedDay.date, today))) && (
+						<Link
+							to={`/days/${selectedDay.date}`}
+							className={`mt-1 block ${TEXT_LINK_CLASS}`}
+						>
+							{selectedDay.isEventExisting
+								? "この日の予定を見る"
+								: "予定を入れる"}
+						</Link>
+					)}
 				</p>
 			)}
 		</div>

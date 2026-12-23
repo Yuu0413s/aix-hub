@@ -34,9 +34,9 @@ const seminarDayPast = errorBody(
 	API_ERROR_CODES.SEMINAR_DAY_PAST,
 	"今日より前の日の予定は変更できません",
 );
-const seminarDayClosed = errorBody(
-	API_ERROR_CODES.SEMINAR_DAY_CLOSED,
-	"休講日の予定は変更できません",
+const seminarDayTooFar = errorBody(
+	API_ERROR_CODES.SEMINAR_DAY_TOO_FAR,
+	"この日はまだ先のため、予定を入れられません",
 );
 const reservationStarted = errorBody(
 	API_ERROR_CODES.DAY_EVENT_RESERVATION_STARTED,
@@ -80,16 +80,8 @@ export const dayEventRoutes = new Hono<AuthEnv>()
 			switch (result.reason) {
 				case "SEMINAR_DAY_PAST":
 					return c.json(seminarDayPast, 409);
-				case "SEMINAR_DAY_NOT_FOUND":
-					return c.json(
-						errorBody(
-							API_ERROR_CODES.SEMINAR_DAY_NOT_FOUND,
-							"この日は開催日ではありません",
-						),
-						404,
-					);
-				case "SEMINAR_DAY_CLOSED":
-					return c.json(seminarDayClosed, 409);
+				case "SEMINAR_DAY_TOO_FAR":
+					return c.json(seminarDayTooFar, 409);
 				case "DAY_EVENT_RESERVATION_STARTED":
 					return c.json(reservationStarted, 409);
 				case "DAY_EVENT_RESERVATION_CONFLICT":
@@ -126,8 +118,6 @@ export const dayEventRoutes = new Hono<AuthEnv>()
 					return c.json(forbidden, 403);
 				case "SEMINAR_DAY_PAST":
 					return c.json(seminarDayPast, 409);
-				case "SEMINAR_DAY_CLOSED":
-					return c.json(seminarDayClosed, 409);
 				case "DAY_EVENT_RESERVATION_STARTED":
 					return c.json(reservationStarted, 409);
 				case "DAY_EVENT_RESERVATION_CONFLICT":

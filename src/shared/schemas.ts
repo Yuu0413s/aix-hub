@@ -117,7 +117,7 @@ export const currentAnnouncementsQuerySchema = z.object({
 
 export const announcementParamSchema = z.object({ id });
 
-// 管理者が休止・再開する日付。開催日は毎週金曜のため、金曜以外は受け付けない
+// 管理者が休止・再開する日付と、予定を入れる日付。開催日は毎週金曜のため、金曜以外は受け付けない
 const seminarDayDate = z
 	.string()
 	.refine((value) => isDate(value) && isFriday(value));
@@ -242,9 +242,9 @@ function isTimeRangeOrdered({
 	return startTime < endTime;
 }
 
-// 予定は開催日の行に紐づけるため、日付は開催日の行を探すのに使う（行が無い日・休止日・過去の日は services/day-event.ts で断る）
+// 行が無い日は開催日も一緒に作るため、開催日にならない金曜以外は受け付けない。過去の日と先すぎる日は、今日の日付で変わるため services/day-event.ts で断る
 export const dayEventCreateInputSchema = z
-	.strictObject({ date: z.string().refine(isDate), ...dayEventValues })
+	.strictObject({ date: seminarDayDate, ...dayEventValues })
 	.refine(isTimeRangeOrdered)
 	.refine(isCancelIdsOnlyForClosing);
 

@@ -59,16 +59,14 @@ function insertSlotsIntoDays(db: Db, rows: SlotRow[], on: SQL) {
 	);
 }
 
-// GENERATE_WEEKS 回分の金曜の開催日と、その枠を作る。作った日付を返す（すでにあった日は含まない）。
-// 何度実行しても結果が同じになるよう、すでにある日（closed も含む）には触らない
-export async function generateSeminarDays(
-	db: Db,
-	now: Date,
-): Promise<string[]> {
-	const days = upcomingFridays(now, GENERATE_WEEKS).map((date) => ({
-		id: createId(),
-		date,
-	}));
+// dates のうち開催日の行が無い日に、開催日と時間割どおりの枠を作る2つの文。Cron と、予定の作成（services/day-event.ts）で使う。
+// 必ず同じ batch に、この順で並べて送る。batch は1つのトランザクションとして動くため、
+// - 2つ目の SQL からは、1つ目の SQL で入れた開催日が見える（inner join で照合できる）
+// - 途中で失敗すると全体が取り消され、枠の無い開催日が残らない
+// 枠は「今回作った id の開催日」があるときだけ入れる。すでにある日は id が違うため枠が入らない。
+// すでにある日の枠を足し直すと、管理者が時刻を変えた枠と元の時刻の枠が両方残るため
+export function insertMissingSeminarDays(db: Db, dates: string[]) {
+	const days = dates.map((date) => ({ id: createId(), date }));
 	const slotRows = days.flatMap((day) =>
 		SCHEDULE_TEMPLATE.map((slot) => ({
 			id: createId(),
@@ -76,13 +74,7 @@ export async function generateSeminarDays(
 			...slot,
 		})),
 	);
-
-	// 開催日と枠を batch で1回で送る。batch は1つのトランザクションとして動くため、
-	// - 2つ目の SQL からは、1つ目の SQL で入れた開催日が見える（inner join で照合できる）
-	// - 途中で失敗すると全体が取り消され、枠の無い開催日が残らない
-	// 枠は「今回作った id の開催日」があるときだけ入れる。すでにある日は id が違うため枠が入らない。
-	// すでにある日の枠を足し直すと、管理者が時刻を変えた枠と元の時刻の枠が両方残るため
-	const [createdDays] = await db.batch([
+	return [
 		db
 			.insert(seminarDays)
 			.values(days)
@@ -93,7 +85,18 @@ export async function generateSeminarDays(
 			slotRows,
 			eq(seminarDays.id, sql`v."seminarDayId"`),
 		),
-	]);
+	] as const;
+}
+
+// GENERATE_WEEKS 回分の金曜の開催日と、その枠を作る。作った日付を返す（すでにあった日は含まない）。
+// 何度実行しても結果が同じになるよう、すでにある日（closed も含む）には触らない
+export async function generateSeminarDays(
+	db: Db,
+	now: Date,
+): Promise<string[]> {
+	const [createdDays] = await db.batch(
+		insertMissingSeminarDays(db, upcomingFridays(now, GENERATE_WEEKS)),
+	);
 
 	// RETURNING の順番は決まっていないため、日付の順にそろえる
 	return createdDays.map((day) => day.date).sort();
