@@ -18,7 +18,7 @@ export const SLOT_KIND_LABELS = {
 } as const satisfies Record<Exclude<SlotKind, "presentation">, string>;
 
 export type ScheduleTemplateSlot = {
-	// 3〜6。表示時に 3rd などへ変換する
+	// 3〜5。表示時に 3rd などへ変換する
 	period: number;
 	startTime: string;
 	endTime: string;
@@ -27,7 +27,9 @@ export type ScheduleTemplateSlot = {
 
 // 毎週金曜の時間割。Cron が開催日を作るときに、この枠をそのまま作る。
 // GAS の SCHEDULE（config.js）を移植し、時限を全枠に持たせた。
-// 16:30〜17:00 だけは GAS から変えている（先生からの共有を 16:40 までにし、発表を 16:40 からにした）
+// GAS から変えているのは次の2つ。
+// - 16:30〜17:00：先生からの共有を 16:40 までにし、発表を 16:40 からにした
+// - 18:30 以降：最後の休憩と6限を外した（Issue #65）。それより前に作った開催日には、6限の枠が残っている
 export const SCHEDULE_TEMPLATE: readonly ScheduleTemplateSlot[] = [
 	{ period: 3, startTime: "13:10", endTime: "13:30", kind: "teacher_share" },
 	{ period: 3, startTime: "13:30", endTime: "13:50", kind: "presentation" },
@@ -50,17 +52,9 @@ export const SCHEDULE_TEMPLATE: readonly ScheduleTemplateSlot[] = [
 	{ period: 5, startTime: "17:40", endTime: "18:00", kind: "presentation" },
 	{ period: 5, startTime: "18:00", endTime: "18:10", kind: "break" },
 	{ period: 5, startTime: "18:10", endTime: "18:30", kind: "presentation" },
-	{ period: 5, startTime: "18:30", endTime: "18:40", kind: "break" },
-	{ period: 6, startTime: "18:40", endTime: "19:00", kind: "presentation" },
-	{ period: 6, startTime: "19:00", endTime: "19:10", kind: "break" },
-	{ period: 6, startTime: "19:10", endTime: "19:30", kind: "presentation" },
-	{ period: 6, startTime: "19:30", endTime: "19:40", kind: "break" },
-	{ period: 6, startTime: "19:40", endTime: "20:00", kind: "presentation" },
-	{ period: 6, startTime: "20:00", endTime: "20:10", kind: "break" },
-	{ period: 6, startTime: "20:10", endTime: "20:30", kind: "presentation" },
 ];
 
-// 時限の表示（3 → 3rd）。管理者が枠を編集して 3〜6 以外になっても崩れないよう、英語の序数の規則どおりに付ける
+// 時限の表示（3 → 3rd）。今の時間割に無い時限（前に作った開催日に残る6限など）でも崩れないよう、英語の序数の規則どおりに付ける
 export function formatPeriod(period: number): string {
 	const lastTwoDigits = period % 100;
 	// 11〜13 は 1・2・3 で終わっても th になる
