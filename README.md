@@ -132,7 +132,7 @@ DB を使うテストは、テスト用の Neon ブランチに繋ぐ。`.dev.va
 | `bun run typecheck` | 型チェック |
 | `bun run lint` | Lint・整形チェック（`bun run lint:fix` で自動修正） |
 | `bun run build` | 本番ビルド |
-| `bun run deploy` | ビルドして Cloudflare Workers にデプロイ |
+| `bun run deploy` | ビルドして Cloudflare Workers にデプロイ（ふだんは Release の公開で自動で動く） |
 | `bun run cf-typegen` | `wrangler.jsonc` 変更後に Workers の型を再生成（`.dev.vars` は読まない。読むと `.dev.vars` の無い CI の検査と結果が変わるため） |
 | `bun run db:generate` | スキーマからマイグレーションを生成 |
 | `bun run db:migrate` | マイグレーションを適用（`.dev.vars` の DB に対して） |
@@ -146,7 +146,7 @@ DB を使うテストは、テスト用の Neon ブランチに繋ぐ。`.dev.va
 3. 実装する。API（`src/worker`・`src/shared`）の変更は、先に `tests/` にテストを書いてから実装する。画面のテストは今は書いていない
 4. `bun run test` / `bun run typecheck` / `bun run lint` を通してコミットする
 5. main 向けに PR を作り、CI が通ってからマージする
-6. 本番に反映するときは、main から「[本番に出す](#本番に出す)」の手順でデプロイする（マージしても自動ではデプロイされない）
+6. 本番に反映するときは、GitHub で Release を公開する（「[本番に出す](#本番に出す)」。マージしただけではデプロイされない）
 
 ### 名前の付け方
 
@@ -160,7 +160,7 @@ DB を使うテストは、テスト用の Neon ブランチに繋ぐ。`.dev.va
 - 命名・API・DB・テストの決まりは [docs/conventions/](docs/conventions/) にある。迷ったらまずここを見る
 - 機能や画面の仕様と、そう決めた理由は [docs/design/reservation-system.md](docs/design/reservation-system.md) にある。仕様を変えたら、ここも更新する
 - DB のスキーマを変えたら `bun run db:generate` でマイグレーションを作り、生成された SQL も一緒にコミットする
-- Worker の環境変数を増やすときは、`src/worker/env.ts` の `Bindings` に型を足す。秘密の値は `.dev.vars.example` にもキーを足し、本番には、デプロイの前に `wrangler secret put` で登録する（「[本番に出す](#本番に出す)」）。秘密でない値（`GEMINI_MODEL` など）は `wrangler.jsonc` の `vars` に書き、`.dev.vars.example` にも secret にも入れない（同じ名前を secret にも登録すると、vars とぶつかるため）
+- Worker の環境変数を増やすときは、`src/worker/env.ts` の `Bindings` に型を足す。秘密の値は `.dev.vars.example` と `wrangler.jsonc` の `secrets.required` にもキーを足して `bun run cf-typegen` を実行し（`secrets.required` に無いキーは、`.dev.vars` に書いてもローカルで読み込まれない）、本番には、デプロイの前に `wrangler secret put` で登録する（「[本番に出す](#本番に出す)」）。秘密でない値（`GEMINI_MODEL` など）は `wrangler.jsonc` の `vars` に書き、`.dev.vars.example` にも secret にも入れない（同じ名前を secret にも登録すると、vars とぶつかるため）
 
 ### CI
 
@@ -170,11 +170,67 @@ GitHub Actions（`.github/workflows/ci.yml`）で push / PR 時に Lint・型チ
 
 本番は https://aix-hub.yuu0413.com 。Cloudflare Workers のカスタムドメインで配信している（`wrangler.jsonc` の `routes`）。`*.workers.dev` の URL は止めている（`workers_dev: false`）。better-auth は `BETTER_AUTH_URL` の URL でしかログインを完了できず、残すとログインできない入口が公開されたままになるため。
 
-- デプロイは main から手で行う。CI からの自動デプロイはしない。ブランチから出すと、本番と main の内容がずれるため
+- デプロイは、GitHub で Release を公開すると自動で動く（`.github/workflows/deploy.yml`）。本番と main の内容がずれないよう、main に入っていないコミットや、CI が成功していないコミットの Release では失敗する
 - wrangler を非対話で動かすときは `WRANGLER_SEND_METRICS=false` を付ける（メトリクスの確認で止まることがあるため）
 - `wrangler login` は、`yuu0413.com` を管理している Cloudflare アカウントで行う（別のアカウントだとカスタムドメインを扱えず、デプロイが失敗する）
 
 ### いつものデプロイ
+
+1. main の最新のコミットの CI が成功していることを確かめる。失敗や取り消しで終わっていたら、先に CI を再実行する
+2. 秘密の値のキーを増やしたときは、先に `WRANGLER_SEND_METRICS=false bunx wrangler secret put <キー>` で本番の値を登録する（登録していないとデプロイが失敗する）
+3. GitHub の [Releases](https://github.com/Yuu0413s/aix-hub/releases) で「Draft a new release」を開く
+4. 新しいタグを入力し、Target は main のままにする。タグは `v1.0.0` の形で、機能を追加したら2つ目（`v1.1.0`）、修正だけなら3つ目（`v1.0.1`）の数字を上げる
+5. 「Generate release notes」を押す。前の Release より後にマージした PR の一覧が入る
+6. 「Publish release」を押す。下書きの保存（Save draft）や、Pre-release の印を付けた公開では、デプロイされない
+7. Actions の「Deploy」が成功したら、https://aix-hub.yuu0413.com を開いてログインできることを確かめる
+
+マイグレーションは、デプロイの前に自動で本番 DB に適用される。適用からデプロイが終わるまでは古いコードが新しい DB で動くため、列の削除や改名は、コードで使わなくしてから次の Release で行う。
+
+失敗したときは、止まったステップで対応が変わる。
+
+| 止まったステップ | 本番の状態 | 対応 |
+|---|---|---|
+| main・CI・より新しい Release の確認 | 変わっていない | エラーの文に従う。CI を成功させたあとは「Re-run all jobs」でやり直す。main に無いコミットの Release は、Release とタグを消してから作り直す（残すと、次の「Generate release notes」が比べる相手を誤ることがある） |
+| 本番 DB へのマイグレーションの適用 | コードは前のまま | Neon の production ブランチの状態を確かめ、原因を直してからやり直す |
+| デプロイ | コードは前のままのことが多い。DB は新しくなっている | ログに出た原因（secret の登録漏れ、API トークンの期限切れなど）を直してからやり直す |
+| 本番の動作確認 | 新しいコードが出ている | https://aix-hub.yuu0413.com/api/health/db を開いて確かめる。戻すなら「[戻すとき](#戻すとき)」 |
+
+3つ以上の Release を短い間隔で続けて公開すると、途中の Release は「より新しい Release がある」と失敗することがある。最後の Release が成功していれば問題ない。
+
+### 自動デプロイの準備（最初の1回だけ）
+
+`deploy.yml` が使う秘密の値は、GitHub の Environment `production` に置く。使えるのを `v` で始まるタグだけに絞り、PR の CI からは読めないようにする（リポジトリの Secrets に置くと、PR のワークフローからも読めるため、そちらには置かない）。
+
+1. **Environment を作り、使えるタグを `v*` に絞る**: 最後のコマンドで `{"name":"v*","type":"tag"}` だけが出れば成功
+
+   ```bash
+   gh api -X PUT repos/Yuu0413s/aix-hub/environments/production --input - <<'JSON'
+   {"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+   JSON
+   gh api -X POST repos/Yuu0413s/aix-hub/environments/production/deployment-branch-policies -f name='v*' -f type=tag
+   gh api repos/Yuu0413s/aix-hub/environments/production/deployment-branch-policies --jq '.branch_policies[]|{name,type}'
+   ```
+
+2. **Cloudflare の API トークンを作る**: [API トークンの画面](https://dash.cloudflare.com/?to=/:account/api-tokens)で、テンプレート「Edit Cloudflare Workers」から作る。対象のアカウントは本番のアカウントだけ、対象のゾーン（ドメイン）は `yuu0413.com` だけに絞る。トークンは作成後に1回しか表示されない
+3. **3つの値を登録する**: 1行ずつ実行し、聞かれたら値を貼り付ける（値をコマンドに書かないので履歴に残らない）。`gh secret list --env production` で3つの名前が並べば成功
+
+   ```bash
+   gh secret set CLOUDFLARE_API_TOKEN --env production
+   gh secret set CLOUDFLARE_ACCOUNT_ID --env production
+   gh secret set DATABASE_URL --env production
+   ```
+
+   | キー | 値 |
+   |---|---|
+   | `CLOUDFLARE_API_TOKEN` | 手順2で作ったトークン |
+   | `CLOUDFLARE_ACCOUNT_ID` | `bunx wrangler whoami` の表の Account ID |
+   | `DATABASE_URL` | Neon の production ブランチの接続文字列 |
+
+値が変わったとき（Neon のパスワードの変更、API トークンの作り直し、Cloudflare のアカウントの移動）は、そのキーの `gh secret set` をもう一度実行する。本番の `DATABASE_URL` は Cloudflare（Worker が使う）と GitHub（マイグレーションが使う）の2か所にあるため、変えるときは `WRANGLER_SEND_METRICS=false bunx wrangler secret put DATABASE_URL` も実行する。
+
+### 手でデプロイする（自動デプロイが使えないとき）
+
+GitHub Actions が止まっているなど、自動デプロイが使えないときだけ行う。自動の確認が働かないので、main の最新のコミットの CI が成功していることを確かめてから行う。
 
 ```bash
 git switch main && git pull
@@ -187,7 +243,7 @@ WRANGLER_SEND_METRICS=false bun run deploy
 | マージした内容 | デプロイの前にやること |
 |---|---|
 | `drizzle/` にマイグレーションが増えた | 本番 DB にマイグレーションを適用する（下の「本番 DB にマイグレーションを適用する」）。先にデプロイすると、新しいコードがまだ無い列やテーブルを読みにいくため |
-| `src/worker/env.ts` の `Bindings` に秘密の値のキーが増えた | `wrangler secret put <キー>` で本番の値を登録する（`wrangler.jsonc` の `vars` にある秘密でない値は、デプロイで一緒に出るため登録しない） |
+| `src/worker/env.ts` の `Bindings` に秘密の値のキーが増えた | `wrangler.jsonc` の `secrets.required` にもキーがあることを確かめ、`wrangler secret put <キー>` で本番の値を登録する（登録していないとデプロイが失敗する。`wrangler.jsonc` の `vars` にある秘密でない値は、デプロイで一緒に出るため登録しない） |
 
 デプロイ後、https://aix-hub.yuu0413.com/api/health/db が `{"status":"ok"}` を返し、ログインできることを確かめる。
 
@@ -209,40 +265,38 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 
 `WRANGLER_SEND_METRICS=false bunx wrangler rollback` で1つ前のバージョンに戻せる。DB のマイグレーションは戻らないため、戻す先のコードが今の DB で動くかを確かめてから行う。
 
+戻したあとで直したものを出すときは、main に直しを入れて新しい Release を作る。古い Release の「Deploy」をやり直しても、より新しい Release があるため失敗する。
+
 ### 本番をはじめから作るとき
 
 本番は 2026-11-15 に作った。Cloudflare のアカウントや Neon のプロジェクトを移すなど、作り直すときは次の順に行う。
 
 1. **準備する**: main を最新にして `bun install` し、`WRANGLER_SEND_METRICS=false bunx wrangler login` と `bunx wrangler whoami` でアカウントを確かめる
 2. **本番 DB にマイグレーションを適用する**: 上の「本番 DB にマイグレーションを適用する」と同じ
-3. **デプロイする**: `WRANGLER_SEND_METRICS=false bun run deploy`。出力に `aix-hub.yuu0413.com (custom domain)` が出れば成功。DNS レコードと証明書は Cloudflare が作る。secret がまだ無いので、この時点ではサイトを開くとエラーになる（Worker が無い状態だと次の secret の登録が失敗することがあるため、先にデプロイする）
-4. **secret を登録する**: 次の5つを1つずつ実行し、聞かれたら値を貼り付ける（値をコマンドに書かないので履歴に残らない）。`WRANGLER_SEND_METRICS=false bunx wrangler secret list` で5つの名前が並べば成功
-
-   ```bash
-   WRANGLER_SEND_METRICS=false bunx wrangler secret put DATABASE_URL
-   WRANGLER_SEND_METRICS=false bunx wrangler secret put GOOGLE_CLIENT_ID
-   WRANGLER_SEND_METRICS=false bunx wrangler secret put GOOGLE_CLIENT_SECRET
-   WRANGLER_SEND_METRICS=false bunx wrangler secret put BETTER_AUTH_SECRET
-   WRANGLER_SEND_METRICS=false bunx wrangler secret put BETTER_AUTH_URL
-   ```
+3. **secret を書いたファイルを作り、一緒にデプロイする**: `.dev.vars.first-deploy` に次の6つを `キー=値` の形で書く（`.gitignore` の対象なので git に入らない）。`wrangler.jsonc` の `secrets.required` があるため、secret が無いままデプロイすると失敗する
 
    | キー | 本番の値 |
    |---|---|
    | `DATABASE_URL` | Neon の production ブランチの接続文字列 |
-   | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 次の手順5で本番の URL を登録した OAuth クライアントの値（開発と別のクライアントにしたなら、`.dev.vars` の値ではない） |
+   | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 次の手順4で本番の URL を登録する OAuth クライアントの値（開発と別のクライアントにしたなら、`.dev.vars` の値ではない） |
    | `BETTER_AUTH_SECRET` | `openssl rand -base64 32 \| pbcopy` で新しく作った値。開発用の値は使い回さない |
    | `BETTER_AUTH_URL` | `https://aix-hub.yuu0413.com`（末尾に `/` を付けない） |
+   | `GEMINI_API_KEY` | 学年暦の読み取りに使う Gemini の API キー（Google AI Studio で作る）。使うモデルは秘密ではないため、`wrangler.jsonc` の `vars` の `GEMINI_MODEL` で決める |
 
-   学年暦から休止日を登録する機能を使うなら、`WRANGLER_SEND_METRICS=false bunx wrangler secret put GEMINI_API_KEY` で Gemini の API キーも登録する（無ければその機能だけが「設定されていません」になる）。使う Gemini のモデルは秘密ではないため、secret ではなく `wrangler.jsonc` の `vars` の `GEMINI_MODEL` で決める
+   ```bash
+   WRANGLER_SEND_METRICS=false bun run deploy --secrets-file "$PWD/.dev.vars.first-deploy"
+   ```
 
-5. **OAuth クライアントに本番の URL を登録する**: Google Cloud Console の「認証情報」で OAuth クライアントを開き、次の2つを追加して保存する。開発と同じクライアントを使うなら、localhost の分は消さない。OAuth 同意画面が「テスト中」だと、テストユーザーに登録した人しかログインできないことがある
+   出力に `aix-hub.yuu0413.com (custom domain)` が出れば成功。DNS レコードと証明書は Cloudflare が作る。`WRANGLER_SEND_METRICS=false bunx wrangler secret list` で6つの名前が並ぶことを確かめたら、`.dev.vars.first-deploy` を消す
+
+4. **OAuth クライアントに本番の URL を登録する**: Google Cloud Console の「認証情報」で OAuth クライアントを開き、次の2つを追加して保存する。開発と同じクライアントを使うなら、localhost の分は消さない。OAuth 同意画面が「テスト中」だと、テストユーザーに登録した人しかログインできないことがある
    - 承認済みの JavaScript 生成元: `https://aix-hub.yuu0413.com`
    - 承認済みのリダイレクト URI: `https://aix-hub.yuu0413.com/api/auth/callback/google`
-6. **動作を確かめる**: 別のターミナルで `WRANGLER_SEND_METRICS=false bunx wrangler tail` を動かしてログを見ながら、大学の Google アカウントでログインし、各機能を使う。証明書の発行に数分かかることがあり、その間はつながらない
+5. **動作を確かめる**: 別のターミナルで `WRANGLER_SEND_METRICS=false bunx wrangler tail` を動かしてログを見ながら、大学の Google アカウントでログインし、各機能を使う。証明書の発行に数分かかることがあり、その間はつながらない
 
    | 症状 | よくある原因 |
    |---|---|
-   | Google の画面に `redirect_uri_mismatch` | 手順5の URI の打ち間違いか、手順4と違うクライアントに登録した |
-   | ログに「〜が未設定です」 | 手順4の登録漏れ |
+   | Google の画面に `redirect_uri_mismatch` | 手順4の URI の打ち間違いか、手順3と違うクライアントに登録した |
+   | ログに「〜が未設定です」 | 手順3のファイルに書いた値が空 |
 
-7. **最初の admin を作る**: 「[最初の admin を作る](#最初の-admin-を作る)」と同じ手順を、production ブランチに対して行う
+6. **最初の admin を作る**: 「[最初の admin を作る](#最初の-admin-を作る)」と同じ手順を、production ブランチに対して行う

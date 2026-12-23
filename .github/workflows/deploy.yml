@@ -1,0 +1,95 @@
+name: Deploy
+
+# Release を公開したときだけ動かす。下書きの保存では published は起きない。
+# main へのマージでは動かさない（本番に出すタイミングは、Release を公開する人が決める）
+on:
+  release:
+    types: [published]
+
+# contents はコードと Release の一覧、actions は CI の結果を読むため。書き込みの権限は付けない
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # 確認とデプロイを別のジョブに分けない。分けると「Re-run failed jobs」でデプロイだけが再実行され、下の確認を通らずに古いコードが出るため
+  deploy:
+    # published は Pre-release（試験版）の公開でも起きるため、ここで外す
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 本番の秘密の値は、この Environment に置く。使えるのは v で始まるタグだけに絞ってあり、PR の CI からは読めない
+    environment:
+      name: production
+      url: https://aix-hub.yuu0413.com
+    # マイグレーションとデプロイが重ならないよう1つずつ動かす。既定では待てるのが1件だけで、後から来た実行が待っている実行を取り消す。
+    # 古い Release を続けて公開すると、新しい Release の方が取り消されうるため、queue: max で全部待たせる
+    concurrency:
+      group: production-deploy
+      queue: max
+    steps:
+      # 外部 Action はタグの差し替えに影響されないよう commit SHA で固定する（版は ci.yml とそろえる）
+      - name: リポジトリの取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 下の確認で main とほかのタグの履歴を使うため、全部取る（既定は最新の1コミットだけ）
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: main に入っているコミットかの確認
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::main に入っていないコミットです。main のコミットから Release を作り直してください"
+            exit 1
+          fi
+      # main の push の CI だけを見る。PR の CI は、マージ後の main の内容を検査したものではないため
+      - name: CI が成功しているかの確認
+        run: |
+          count=$(gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)" --branch main --event push --status success --json databaseId --jq length)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::このコミットの main の CI が成功していません。CI を成功させてから、この実行を Re-run all jobs でやり直してください"
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # 古い Release の公開や、過去の実行の Re-run で、本番が古いコードに戻るのを防ぐ。同じコミットのやり直しは通す。
+      # main に無いコミットの Release は本番に出ていないため、比べる相手にしない（誤って公開したものが残っていても、作り直した Release を止めない）
+      - name: より新しい Release が無いかの確認
+        run: |
+          head=$(git rev-parse HEAD)
+          tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')
+          for tag in $tags; do
+            commit=$(git rev-parse "refs/tags/$tag^{commit}")
+            if [ "$commit" != "$head" ] && git merge-base --is-ancestor "$commit" origin/main && git merge-base --is-ancestor "$head" "$commit"; then
+              echo "::error::より新しいコミットの Release（${tag}）が公開済みです。前のバージョンに戻すときは README の「戻すとき」を見てください"
+              exit 1
+            fi
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Bun のセットアップ
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+      - name: 依存のインストール
+        run: bun install --frozen-lockfile
+
+      # 新しいコードがまだ無い列やテーブルを読まないよう、デプロイより先に適用する。失敗すると、ここで止まる。
+      # 本番の DATABASE_URL はこのステップにだけ渡す（ビルド中にあると、dist の .dev.vars に書き出されるため）
+      - name: 本番 DB へのマイグレーションの適用
+        run: bunx drizzle-kit migrate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: デプロイ
+        run: bun run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+      # 失敗しても前のバージョンには自動で戻さない。マイグレーションは戻らず、古いコードが今の DB で動くとは限らないため
+      - name: 本番の動作確認
+        run: |
+          body=$(curl --fail --silent --show-error --max-time 30 --retry 5 --retry-delay 10 --retry-all-errors https://aix-hub.yuu0413.com/api/health/db)
+          printf "%s\n" "$body"
+          printf "%s" "$body" | jq -e '.status == "ok"'

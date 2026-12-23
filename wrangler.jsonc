@@ -19,6 +19,18 @@
 		// 新しい gemini-3.8-flash にしないのは、学年暦の読み取りで混雑（503）と 100 秒を超える応答が多く、答えが返らないことが多かったため（Issue #52）
 		"GEMINI_MODEL": "gemini-3.6-flash"
 	},
+	// 本番に登録しておく secret の名前。1つでも登録されていないと、デプロイが失敗する。
+	// ここに無いキーは .dev.vars に書いてもローカルで読み込まれないため、GEMINI_API_KEY も入れる
+	"secrets": {
+		"required": [
+			"DATABASE_URL",
+			"GOOGLE_CLIENT_ID",
+			"GOOGLE_CLIENT_SECRET",
+			"BETTER_AUTH_SECRET",
+			"BETTER_AUTH_URL",
+			"GEMINI_API_KEY"
+		]
+	},
 	"observability": {
 		"enabled": true
 	},
