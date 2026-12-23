@@ -1,16 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { addMonths, isMonth } from "../../shared/date";
+import { DAY_EVENT_WRITER_ROLES, type UserRole } from "../../shared/user-role";
 import { AnnouncementSection } from "../components/announcement-section";
 import { Button } from "../components/button";
 import { TEXT_LINK_CLASS } from "../components/class-names";
 import { MonthCalendar } from "../components/month-calendar";
+import { useMe } from "../lib/auth-client";
 import { formatMonth } from "../lib/format-date";
 import { monthDaysQueryOptions } from "../lib/month-days-query";
 import { useToday } from "../lib/today";
 import { useWeekStart } from "../lib/week-start";
 
 export function HomePage() {
+	const me = useMe();
 	// 週の始まりはマイページで選ぶ（Issue #35）。ここでは保存された値を読むだけにする
 	const [weekStart] = useWeekStart();
 
@@ -64,6 +67,11 @@ export function HomePage() {
 						today={today}
 						days={daysQuery.data?.days}
 						weekStart={weekStart}
+						// 取り直しに失敗しても TanStack Query は前回の一覧を残す。古い一覧から、すでに開催日になった日に「＋予定」を出さないため
+						isEventCreationAllowed={
+							!daysQuery.isError &&
+							(DAY_EVENT_WRITER_ROLES as readonly UserRole[]).includes(me.role)
+						}
 					/>
 				</div>
 				{daysQuery.isPending && (

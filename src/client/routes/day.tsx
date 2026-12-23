@@ -219,7 +219,7 @@ export function DayPage() {
 		onDelete: openEventDeleteDialog,
 	};
 	// 表のセルと「枠の外の予定」を1回の計算で振り分ける（別々に計算すると、渡す枠がずれたときに、どちらにも出ない予定ができるため）。
-	// 表の行（枠）に重ならない予定は表には出ないため、表の上にまとめて出す（枠の時刻を変えたあとや枠の無い日に、予定が見えなくならないように）
+	// 表の行（枠）に重ならない予定は表には出ないため、表の上にまとめて出す（枠に無い時刻に入れた予定や、枠の時刻を変えたあと・枠の無い日の予定が、見えなくならないように）
 	const { cells: eventCells, outsideEvents } = data
 		? buildEventCells(data.slots, data.events)
 		: { cells: [], outsideEvents: [] };
@@ -295,8 +295,7 @@ export function DayPage() {
 				</>
 			)}
 			{/* 入力欄は、取り直しに失敗しても（エラー中も）出したままにする。外すと書きかけの入力が消えるため
-			    （通信が切れると、保存も取り直しも続けて失敗する）。全体連絡の入力欄が一覧のエラー表示の外にあるのと同じ。
-			    時刻の選択肢は、TanStack Query が残している前回の data の枠から作る */}
+			    （通信が切れると、保存も取り直しも続けて失敗する）。全体連絡の入力欄が一覧のエラー表示の外にあるのと同じ */}
 			{data && eventEditing && (
 				<div className="mt-4">
 					<DayEventForm
@@ -304,7 +303,6 @@ export function DayPage() {
 						// 念のため、予定が変わったら入力欄の中身を作り直す（前の予定の入力が残らないように）
 						key={eventEditing.kind === "edit" ? eventEditing.event.id : "new"}
 						date={date}
-						slots={data.slots}
 						event={eventEditing.kind === "edit" ? eventEditing.event : null}
 						onDone={() => setEventEditing(null)}
 						onCancel={() => setEventEditing(null)}
@@ -341,7 +339,11 @@ export function DayPage() {
 								}
 							/>
 						) : (
-							<p className="text-sm text-fg-muted">この日の枠はありません</p>
+							<p className="text-sm text-fg-muted">
+								{data.day.status === "uncreated"
+									? "まだ開催日になっていません。予定を入れると、開催日と時間割どおりの枠ができます。予定で閉じた枠のほかは、予約も受け付けます"
+									: "この日の枠はありません"}
+							</p>
 						)}
 					</div>
 				</>

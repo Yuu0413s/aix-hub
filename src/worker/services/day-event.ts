@@ -12,6 +12,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { tokyoDate } from "../../shared/date";
+import { isDayEventDateTooFar } from "../../shared/day-event";
 import type { Grade } from "../../shared/grade";
 import { DAY_EVENT_WRITER_ROLES, type UserRole } from "../../shared/user-role";
 import type { Db } from "../db/client";
@@ -25,6 +26,7 @@ import {
 } from "../db/schema";
 import type { Actor } from "./actor";
 import { isNotStarted } from "./reservation";
+import { insertMissingSeminarDays } from "./seminar-day";
 
 // 予定を「編集できるか」「削除できるか」の条件は、ここの SQL にだけ書き、
 // 書き込み（UPDATE / DELETE）と日別の表（routes/days.ts の isEditable / isDeletable）の両方で使う。
@@ -40,13 +42,14 @@ export function isDayEventDeletableBy(actor: Actor): SQL {
 	return sql`(${dayEvents.authorId} = ${actor.id})`;
 }
 
-// 予定の日が、編集できる日か（予定を入れられる日と同じく、今日以降で休止でない日）。過去の予定を書き換えないため。
+// 予定の日が、編集できる日か（今日以降）。過去の予定を書き換えないため。休止日の予定も編集できる（2026-12-23, Issue #66 で決定）。
+// 休止日に枠を予約できないことは、予約の条件（services/reservation.ts の isSlotAcceptingReservation）が別に守っている。
 // UPDATE では seminarDays を結合できないため、副問い合わせで開催日の行を読む（日別の表の SELECT でも同じ形で使う）。
 // Drizzle の exists() は sql で書いた文を括弧で囲まず、構文エラーになるため、exists (...) を直接書く（services/reservation.ts と同じ）
 export function isDayEventDayEditable(today: string): SQL {
 	return sql`(exists (
 		select 1 from ${seminarDays}
-		where ${seminarDays.id} = ${dayEvents.seminarDayId} and ${seminarDays.status} = 'open' and ${seminarDays.date} >= ${today}::date
+		where ${seminarDays.id} = ${dayEvents.seminarDayId} and ${seminarDays.date} >= ${today}::date
 	))`;
 }
 
@@ -85,10 +88,7 @@ export type CreateDayEventResult =
 	| { ok: true; id: string; cancelledReservationCount: number }
 	| {
 			ok: false;
-			reason:
-				| "SEMINAR_DAY_PAST"
-				| "SEMINAR_DAY_NOT_FOUND"
-				| "SEMINAR_DAY_CLOSED";
+			reason: "SEMINAR_DAY_PAST" | "SEMINAR_DAY_TOO_FAR";
 	  }
 	| ClosingRejection;
 
@@ -206,7 +206,7 @@ function determineClosingRejection(
 
 // 閉じる時間帯の予約を、了承済みのときだけ取り消す DELETE。了承済みなら、重なる枠に開始後・実施済みの予約は無く、
 // 残る予約はすべて cancelReservationIds にあると条件で決まっているため、開始前かどうかを別に確かめなくてよい。
-// isEditable は「予定を保存できる条件」（作成は開催日の条件に含まれるため無し、編集は予定を編集できるか）
+// isEditable は「予定を保存できる条件」（作成は、日付を batch の前に確かめ終えているため無し。編集は、予定を編集できるか）
 function deleteConfirmedReservations(
 	db: Db,
 	range: ClosingRange,
@@ -225,6 +225,8 @@ function deleteConfirmedReservations(
 		.returning({ id: reservations.id });
 }
 
+// 休止日にも入れられる（休止のまま残る。2026-12-23, Issue #66 で決定）。開催日の行が無い先の日なら、開催日と時間割の枠も一緒に作る。
+// 予定をあとで消しても、一緒に作った開催日と枠は残す（予定を入れたあとに、枠が予約されていることがあるため）
 export async function createDayEvent(
 	db: Db,
 	{
@@ -237,15 +239,16 @@ export async function createDayEvent(
 	// 引数の値どうしを比べるだけで DB は見ないため、確かめてから書き込むまでの間に結果が変わることはない
 	// （services/seminar-day.ts の updateSeminarDayStatus と同じ）。DB の current_date で比べないのは、DB のタイムゾーン（UTC）で
 	// 日付が決まり、日本時間の 0〜9 時に1日ずれるため
-	if (date < tokyoDate(now)) {
+	const today = tokyoDate(now);
+	if (date < today) {
 		return { ok: false, reason: "SEMINAR_DAY_PAST" };
 	}
+	if (isDayEventDateTooFar(date, today)) {
+		return { ok: false, reason: "SEMINAR_DAY_TOO_FAR" };
+	}
 
-	const isOpenTargetDay = and(
-		eq(seminarDays.date, date),
-		eq(seminarDays.status, "open"),
-	) as SQL;
-	// 開催中の行を選んで入れる1文の INSERT。extraCondition は閉じる予定のときの「閉じる時間帯に予約が残っていない」
+	const isTargetDay = eq(seminarDays.date, date);
+	// 開催日の行を選んで入れる1文の INSERT。extraCondition は閉じる予定のときの「閉じる時間帯に予約が残っていない」
 	const insertDayEvent = (extraCondition?: SQL) =>
 		db
 			.insert(dayEvents)
@@ -269,34 +272,34 @@ export async function createDayEvent(
 						updatedAt: sql<Date>`now()`.as("updatedAt"),
 					})
 					.from(seminarDays)
-					.where(and(isOpenTargetDay, extraCondition)),
+					.where(and(isTargetDay, extraCondition)),
 			)
 			.returning({ id: dayEvents.id });
-	// 入らなかったときの理由を調べる。理由は応答の文言を分けるためだけに使い、入れるかどうかの判断には使わない
-	const findDay = db
-		.select({ status: seminarDays.status })
-		.from(seminarDays)
-		.where(eq(seminarDays.date, date));
+	// 行の無い日（Cron がまだ作っていない先の日）なら、予定と同じ batch で開催日と枠を作る。すでにある日（休止を含む）には何もしない。
+	// 行の有無を先に SELECT して分けないのは、確かめたあとに Cron や休止が行を作ると判断がずれ、通信も1往復増えるため
+	const [insertMissingDay, insertMissingSlots] = insertMissingSeminarDays(db, [
+		date,
+	]);
 
 	if (!input.isClosingSlots) {
 		// 閉じない予定は枠の予約できる状態を狭めないため、ロックも予約の確認もしない（ロックを取ると、予約とぶつからない保存まで
 		// 予約の batch と待ち合うため）。予約（services/reservation.ts）と違い FOR SHARE のロックも掛けない。
-		// 休止と同時に来て予定が休止日に残っても、休止しても予定を残す決まり（2026-12-14, Issue #59 で決定）で許している状態と同じで、
-		// 壊れた状態にならないため。batch は READ COMMITTED のため、理由の SELECT は INSERT とは別の時点を読む
-		const [inserted, found] = await db.batch([insertDayEvent(), findDay]);
+		// 休止と同時に来ても、休止日には予定を入れられるため、壊れた状態にならない
+		const [, , inserted] = await db.batch([
+			insertMissingDay,
+			insertMissingSlots,
+			insertDayEvent(),
+		]);
 		const created = inserted[0];
-		if (created) {
-			return { ok: true, id: created.id, cancelledReservationCount: 0 };
+		if (!created) {
+			// 直前の文で開催日の行が必ずあるため、起きない
+			throw new Error("予定の作成結果がありません");
 		}
-		if (found.length === 0) {
-			return { ok: false, reason: "SEMINAR_DAY_NOT_FOUND" };
-		}
-		// 行が休止なら休止。INSERT のあとに再開が確定して open に見えるときも、INSERT の時点では休止だったとみなして同じ理由を返す
-		return { ok: false, reason: "SEMINAR_DAY_CLOSED" };
+		return { ok: true, id: created.id, cancelledReservationCount: 0 };
 	}
 
 	const range: ClosingRange = {
-		isTargetDay: isOpenTargetDay,
+		isTargetDay,
 		startTime: input.startTime,
 		endTime: input.endTime,
 	};
@@ -307,12 +310,14 @@ export async function createDayEvent(
 	// neon-http は途中の結果で分岐できない（設計メモ リスク1）ため、条件を入れた文を並べて1つの batch（トランザクション）で送る。
 	// UPDATE の結果を使う1文（データ変更 CTE）にしないのは、1つの文の中では文の開始時点のデータしか見えず、
 	// ロックを待って確定した予約が見えないため（services/slot.ts と同じ理由）
-	const [, , deleted, inserted, found, closingRows] = await db.batch([
+	const [, , , , deleted, inserted, closingRows] = await db.batch([
+		// 0. 開催日の行が無ければ作る。1 のロックの対象になる行を先に用意する
+		insertMissingDay,
+		insertMissingSlots,
 		// 1. 開催日の行のロック。予約の batch（services/reservation.ts の lockSeminarDayOfSlot）と順番を決める。
 		//    予約が先なら、その確定を待ってから次の文で予約を見つけて 409 にする。予定が先なら、予約の側が確定を待ってから閉じた枠を見つけて断る。
 		//    status の条件は付けない。休止中の日を条件で外すと行をロックできず、ロックと次の文の間に再開（services/seminar-day.ts）が確定すると、
-		//    以降の文が開いた日をロックなしで読み、その間に来た予約が待たされずに閉じた枠に残るため。
-		//    休止もこのロックを待つため、取消と保存の間に休止が確定して「予約を消したのに予定は保存されない」ことは起きない
+		//    以降の文が開いた日をロックなしで読み、その間に来た予約が待たされずに閉じた枠に残るため
 		db
 			.select({ id: seminarDays.id })
 			.from(seminarDays)
@@ -340,7 +345,6 @@ export async function createDayEvent(
 		// 4. 閉じる時間帯に予約が1つも残っていなければ保存する（3 が全部消したあとなら真、何も消さなかったなら偽）
 		insertDayEvent(isClosingRangeVacant(db, range)),
 		// 5. 保存されなかったときの理由
-		findDay,
 		findClosingReservations(db, range, now),
 	]);
 
@@ -352,14 +356,6 @@ export async function createDayEvent(
 			cancelledReservationCount: deleted.length,
 		};
 	}
-	const day = found[0];
-	if (!day) {
-		return { ok: false, reason: "SEMINAR_DAY_NOT_FOUND" };
-	}
-	// 1 のロックで、batch の間は開催日の状態が変わらない
-	if (day.status === "closed") {
-		return { ok: false, reason: "SEMINAR_DAY_CLOSED" };
-	}
 	return determineClosingRejection(closingRows);
 }
 
@@ -367,11 +363,7 @@ export type UpdateDayEventResult =
 	| { ok: true; cancelledReservationCount: number }
 	| {
 			ok: false;
-			reason:
-				| "DAY_EVENT_NOT_FOUND"
-				| "FORBIDDEN"
-				| "SEMINAR_DAY_PAST"
-				| "SEMINAR_DAY_CLOSED";
+			reason: "DAY_EVENT_NOT_FOUND" | "FORBIDDEN" | "SEMINAR_DAY_PAST";
 	  }
 	| ClosingRejection;
 
@@ -425,19 +417,18 @@ export async function updateDayEvent(
 		.select({
 			isPermitted: sql<boolean>`${isDayEventDeletableBy(actor)}`,
 			date: seminarDays.date,
-			status: seminarDays.status,
 		})
 		.from(dayEvents)
 		.innerJoin(seminarDays, eq(seminarDays.id, dayEvents.seminarDayId))
 		.where(eq(dayEvents.id, dayEventId));
 
-	// 理由の順は、予定が無い → 権限が無い → 過去 → 休止。閉じる予定では、その後ろに予約で決まる理由が続く
+	// 理由の順は、予定が無い → 権限が無い → 過去。閉じる予定では、その後ろに予約で決まる理由が続く
 	type FoundDayEvent = Awaited<typeof findDayEvent>[number] | undefined;
 	function determineRejection(dayEvent: FoundDayEvent) {
 		if (!dayEvent) {
 			return { ok: false, reason: "DAY_EVENT_NOT_FOUND" } as const;
 		}
-		// 他人の予定は、日の状態（過去・休止）や予約より先に断る。他人の予定の日付や、その時間帯の予約の有無を知らせないため
+		// 他人の予定は、日の状態（過去）や予約より先に断る。他人の予定の日付や、その時間帯の予約の有無を知らせないため
 		if (!dayEvent.isPermitted) {
 			return { ok: false, reason: "FORBIDDEN" } as const;
 		}
@@ -449,8 +440,7 @@ export async function updateDayEvent(
 
 	if (!input.isClosingSlots) {
 		// 閉じない予定（閉じる予定を「閉じない」に変えるときも）は、枠を開くだけで予約を消さないため、ロックも予約の確認もしない。
-		// 作成（createDayEvent）と同じく、開催日の行に FOR SHARE のロックは掛けない。休止と同時に来た編集が休止のあとに反映されても、
-		// 休止しても予定を残す決まり（2026-12-14, Issue #59 で決定）で許している「休止日に予定がある」状態と同じで、壊れた状態にならないため
+		// 作成（createDayEvent）と同じく、開催日の行に FOR SHARE のロックは掛けない（休止日の予定も編集できるため、休止と同時に来ても壊れた状態にならない）
 		const [updated, found] = await db.batch([
 			updateDayEventRow(),
 			findDayEvent,
@@ -458,13 +448,12 @@ export async function updateDayEvent(
 		if (updated.length > 0) {
 			return { ok: true, cancelledReservationCount: 0 };
 		}
-		// 休止。UPDATE のあとに再開が確定して条件を満たして見えるときも、作成と同じく休止を返す
-		return (
-			determineRejection(found[0]) ?? {
-				ok: false,
-				reason: "SEMINAR_DAY_CLOSED",
-			}
-		);
+		const rejection = determineRejection(found[0]);
+		if (!rejection) {
+			// 編集できる条件（isEditableEvent）は determineRejection の3つの理由の裏返しのため、起きない
+			throw new Error("予定を編集できなかった理由が分かりません");
+		}
+		return rejection;
 	}
 
 	// 予定の開催日。編集では日付を変えないため、予定の行の開催日を読む
@@ -519,16 +508,7 @@ export async function updateDayEvent(
 	if (updated.length > 0) {
 		return { ok: true, cancelledReservationCount: deleted.length };
 	}
-	const dayEvent = found[0];
-	const rejection = determineRejection(dayEvent);
-	if (rejection) {
-		return rejection;
-	}
-	// 1 のロックで、batch の間は開催日の状態が変わらない
-	if (dayEvent?.status === "closed") {
-		return { ok: false, reason: "SEMINAR_DAY_CLOSED" };
-	}
-	return determineClosingRejection(closingRows);
+	return determineRejection(found[0]) ?? determineClosingRejection(closingRows);
 }
 
 function isDayEventWriterRole(role: UserRole) {

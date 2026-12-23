@@ -153,6 +153,7 @@ describe("PATCH /api/admin/days/:date（テスト用 DB）", () => {
 						status: "closed",
 						closedReason: "大学祭",
 						availableSlotCount: 0,
+						isEventExisting: false,
 					},
 				],
 			});

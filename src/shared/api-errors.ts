@@ -35,8 +35,8 @@ export const API_ERROR_CODES = {
 	CONFERENCE_PARTICIPANT_NOT_FOUND: "CONFERENCE_PARTICIPANT_NOT_FOUND",
 	// 今日より前の開催日（休止・再開できない。日別の表の予定も入れられない・編集できない）。まとめての休止では、該当する日を error.dates で返す
 	SEMINAR_DAY_PAST: "SEMINAR_DAY_PAST",
-	// 休止日（日別の表の予定を入れられない・編集できない）。枠の予約の SLOT_NOT_RESERVABLE と分け、画面で理由を伝えられるようにする
-	SEMINAR_DAY_CLOSED: "SEMINAR_DAY_CLOSED",
+	// 日別の表の予定を入れられる範囲（shared/day-event.ts の DAY_EVENT_CREATABLE_MONTH_COUNT）より先の日
+	SEMINAR_DAY_TOO_FAR: "SEMINAR_DAY_TOO_FAR",
 	// 日別の表の予定が無い（すでに削除されたときなど）
 	DAY_EVENT_NOT_FOUND: "DAY_EVENT_NOT_FOUND",
 	// 枠を閉じる予定の時間帯に、取り消すと了承していない開始前の予約がある（予定を保存しない）。予約の一覧を error.reservations で返す

@@ -8,6 +8,7 @@ import {
 	isMonth,
 	tokyoDate,
 } from "../../../shared/date";
+import { DAY_EVENT_CREATABLE_MONTH_COUNT } from "../../../shared/day-event";
 import { countCharacters } from "../../../shared/profile";
 import { CLOSED_REASON_MAX_LENGTH } from "../../../shared/seminar-day";
 import { Button, ButtonLink } from "../../components/button";
@@ -174,7 +175,9 @@ export function AdminDaysPage() {
 				</ButtonLink>
 			</div>
 			<p className="mt-2 text-xs text-fg-muted">
-				「未作成」は、まだ枠を作っていない日です（4週間先までは自動で作ります）。休講にすると、枠を作らずに休講日にします。今日より前の日は変更できません
+				「未作成」は、まだ枠を作っていない日です（4週間先までは自動で作り、それより先は予定を入れたときに作ります。予定を入れられるのは、今月を含めて
+				{DAY_EVENT_CREATABLE_MONTH_COUNT}
+				か月以内です）。休講にすると、枠を作らずに休講日にします。今日より前の日は変更できません
 			</p>
 
 			{resultMessage && (

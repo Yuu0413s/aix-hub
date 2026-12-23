@@ -230,7 +230,7 @@ export const announcements = pgTable(
 
 // 日別の表の予定（会議など。Issue #59）。開催日の時間帯に入れ、重なる枠の横に全員に出す。
 // 全体連絡と違い、日付ではなく開催日の行に紐づける。行の無い日の予定を入れられないことを外部キーで DB に守らせるため
-// （全体連絡が日付で持つのは何か月も先の行事を書くためで、予定は Cron が作る4週分の先までしか入れない）。
+// （行の無い先の日に入れるときは、開催日と枠も一緒に作る。services/day-event.ts。Issue #66）。
 // 同じ日の予定どうしの時間帯の重なりは許す（防ぐには EXCLUDE 制約と btree_gist が要り、Drizzle のスキーマで書けないため。2026-12-14, Issue #59 で決定）
 export const dayEvents = pgTable(
 	"dayEvents",

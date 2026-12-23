@@ -13,6 +13,7 @@ import {
 import { Hono } from "hono";
 import { API_ERROR_CODES, errorBody } from "../../shared/api-errors";
 import { addMonths, tokyoDate } from "../../shared/date";
+import { isDayEventDateCreatable } from "../../shared/day-event";
 import { dayParamSchema, monthDaysQuerySchema } from "../../shared/schemas";
 import { currentTime } from "../clock";
 import { createDb, type Db } from "../db/client";
@@ -57,6 +58,8 @@ export const daysRoutes = new Hono<AuthEnv>()
 				status: seminarDays.status,
 				closedReason: seminarDays.closedReason,
 				availableSlotCount: count(slots.id),
+				// 結合すると枠の数と掛け合わさって空き枠の数が増えるため、副問い合わせで調べる
+				isEventExisting: sql<boolean>`exists (select 1 from ${dayEvents} where ${dayEvents.seminarDayId} = ${seminarDays.id})`,
 			})
 			.from(seminarDays)
 			// 枠が1つも無い開催日も 0 件として返すため、inner join ではなく left join にする。
@@ -98,6 +101,8 @@ export const daysRoutes = new Hono<AuthEnv>()
 					closedReason: isClosed ? row.closedReason : null,
 					// 休止日は予約できないため、枠が残っていても空きは 0 にする
 					availableSlotCount: isClosed ? 0 : row.availableSlotCount,
+					// 休止日の予定をカレンダーから開けるか（予定の無い休止日にはリンクを出さない）を画面が決めるために返す
+					isEventExisting: row.isEventExisting,
 				};
 			}),
 		});
@@ -129,12 +134,30 @@ export const daysRoutes = new Hono<AuthEnv>()
 	})
 	.get("/:date", validateParam(dayParamSchema), async (c) => {
 		const { date } = c.req.valid("param");
+		const user = c.get("user");
+		const now = currentTime();
 		const found = await findDayWithSlots(createDb(c.env.DATABASE_URL), {
 			isTargetDay: eq(seminarDays.date, date),
-			user: c.get("user"),
-			now: currentTime(),
+			user,
+			now,
 		});
 		if (!found) {
+			// 予定を入れられる人には、行の無い先の日も「未作成」として返す（この画面から最初の予定を入れるため。入れると行ができる）
+			if (
+				isDayEventWriter(user) &&
+				isDayEventDateCreatable(date, tokyoDate(now))
+			) {
+				return c.json({
+					day: {
+						date,
+						status: "uncreated" as const,
+						closedReason: null,
+						isEventCreatable: true,
+					},
+					slots: [],
+					events: [],
+				});
+			}
 			return c.json(
 				errorBody(
 					API_ERROR_CODES.SEMINAR_DAY_NOT_FOUND,
@@ -233,11 +256,9 @@ async function findDayWithSlots(
 			status: day.status,
 			// GET / と同じく、休止を取り消したあとに古い理由が残っていても出さない
 			closedReason: day.status === "closed" ? day.closedReason : null,
-			// 予定を入れられる日（今日以降で休止でない）は、作成の API（services/day-event.ts の createDayEvent）と同じ条件
+			// 休止日にも入れられる（2026-12-23, Issue #66 で決定）。日付の条件は、作成の API（services/day-event.ts の createDayEvent）と同じ
 			isEventCreatable:
-				isUserAllowedToCreateEvent &&
-				day.status === "open" &&
-				day.date >= today,
+				isUserAllowedToCreateEvent && isDayEventDateCreatable(day.date, today),
 		},
 		slots: slotRows.map((row) => {
 			// 予約を受け付けている枠で、まだ誰も予約していないか（自分の予約とゲストの予約の両方の前提）
@@ -274,7 +295,7 @@ async function findDayWithSlots(
 			// どの枠が閉じたかは API では計算せず、画面が shared/day-event.ts の closingEventsOfSlot で決める（予定の重なりと同じ）。
 			// 予約できるか（ボタンを出すか）は、上の isReservable / isGuestReservable で決める
 			isClosingSlots: row.isClosingSlots,
-			// 編集できるのは、削除できる人が、今日以降の開催中の日の予定を直すとき（編集の API の UPDATE と同じ条件）
+			// 編集できるのは、削除できる人が、今日以降の日の予定を直すとき（編集の API の UPDATE と同じ条件）
 			isEditable: row.isDeletable && row.isDayEditable,
 			isDeletable: row.isDeletable,
 		})),

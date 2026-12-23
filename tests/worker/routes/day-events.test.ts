@@ -7,17 +7,23 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
+import { SCHEDULE_TEMPLATE } from "../../../src/shared/schedule-template";
 import * as clock from "../../../src/worker/clock";
 import { createId } from "../../../src/worker/db/id";
-import { dayEvents, users } from "../../../src/worker/db/schema";
+import {
+	dayEvents,
+	seminarDays,
+	slots,
+	users,
+} from "../../../src/worker/db/schema";
 import { app } from "../../../src/worker/index";
 import { testEnv, useTestUsers } from "../../helpers/sign-in";
 import { idAt, testData } from "../../helpers/test-data";
 import { deleteSeminarDaysBetween } from "../../helpers/test-db";
 
 // API の現在時刻を固定し、その前後の日を使う（実際の日付によって結果が変わらないように）。ほかのテストが使っていない年にする
-const TEST_RANGE = ["2041-03-01", "2041-03-31"] as const;
+const TEST_RANGE = ["2041-03-01", "2041-04-30"] as const;
 // 今日は木曜
 const NOW = new Date("2041-03-14T12:00:00+09:00");
 const TODAY = "2041-03-14";
@@ -25,8 +31,11 @@ const TODAY = "2041-03-14";
 const DAY = "2041-03-15";
 // 今日より前の開催日
 const PAST_DAY = "2041-03-08";
-// 開催日の行が無い日（範囲の中で、どのテストも行を作らない金曜）
-const NO_ROW_DAY = "2041-03-29";
+// 開催日の行が無い日。今日から5回目の金曜で、Cron が作る4回分（2041-04-05 まで）より先にする
+// （4週以内の日だと、4週より先に入れられない実装でも通ってしまうため）
+const NO_ROW_DAY = "2041-04-12";
+// 今日が金曜の開催日（DAY）になる現在時刻
+const NOW_ON_DAY = new Date("2041-03-15T12:00:00+09:00");
 // app.request はパスだけを渡すと http://localhost に送る。ブラウザが同じオリジンから送るときと同じく、Origin を付ける
 const SAME_ORIGIN = "http://localhost";
 
@@ -118,6 +127,52 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 		return rows.length;
 	}
 
+	function findDays(date: string) {
+		return testUsers
+			.db()
+			.select({
+				status: seminarDays.status,
+				closedReason: seminarDays.closedReason,
+			})
+			.from(seminarDays)
+			.where(eq(seminarDays.date, date));
+	}
+
+	// その日の枠を開始時刻の順に、時間割（SCHEDULE_TEMPLATE）と同じ形で返す
+	async function findSlots(date: string) {
+		const rows = await testUsers
+			.db()
+			.select({
+				id: slots.id,
+				period: slots.period,
+				startTime: slots.startTime,
+				endTime: slots.endTime,
+				kind: slots.kind,
+			})
+			.from(slots)
+			.innerJoin(seminarDays, eq(seminarDays.id, slots.seminarDayId))
+			.where(eq(seminarDays.date, date))
+			.orderBy(asc(slots.startTime));
+		return rows.map((row) => ({
+			...row,
+			startTime: row.startTime.slice(0, 5),
+			endTime: row.endTime.slice(0, 5),
+		}));
+	}
+
+	// 枠が時間割どおりにできているか（id 以外を比べる）
+	async function expectScheduledSlots(date: string) {
+		const rows = await findSlots(date);
+		expect(rows.map(({ id: _, ...slot }) => slot)).toEqual([
+			...SCHEDULE_TEMPLATE,
+		]);
+	}
+
+	async function reserveAsStudent(slotId: string) {
+		const { cookie } = await signInWithProfile("student");
+		return request("POST", `/api/slots/${slotId}/reservations`, { cookie });
+	}
+
 	describe("dayEvents テーブルの CHECK 制約", () => {
 		test("開始時刻が終了時刻と同じ行は DB に入れられない", async () => {
 			await insertDay(DAY);
@@ -201,12 +256,13 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 		});
 
 		test("今日が開催日なら、今日にも入れられる", async () => {
-			await insertDay(TODAY);
+			currentTimeSpy.mockReturnValue(NOW_ON_DAY);
+			await insertDay(DAY);
 			const { cookie } = await signInWithProfile("teacher");
 
 			const res = await request("POST", "/api/day-events", {
 				cookie,
-				body: createInput({ date: TODAY }),
+				body: createInput(),
 			});
 
 			expect(res.status).toBe(200);
@@ -240,6 +296,18 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 				error: { code: "FORBIDDEN" },
 			});
 			expect(await countEventsBy(userId)).toBe(0);
+		});
+
+		test("student が開催日の行が無い日に入れようとすると 403 を返し、開催日もできない", async () => {
+			const { cookie } = await signInWithProfile("student");
+
+			const res = await request("POST", "/api/day-events", {
+				cookie,
+				body: createInput({ date: NO_ROW_DAY }),
+			});
+
+			expect(res.status).toBe(403);
+			expect(await findDays(NO_ROW_DAY)).toEqual([]);
 		});
 
 		test("未ログインなら 401 を返す", async () => {
@@ -286,6 +354,8 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			["開始時刻が 24:00", { startTime: "24:00" }],
 			["終了時刻の分が1桁", { endTime: "15:0" }],
 			["日付が実在しない", { date: "2041-02-30" }],
+			// 開催日は毎週金曜。受け付けると、金曜以外の開催日ができる
+			["日付が金曜でない", { date: "2041-03-16" }],
 			["メモが無い", { memo: undefined }],
 			["余計なキーがある", { authorId: createId() }],
 			// 送り忘れで、閉じる予定が黙って「閉じない」に変わらないよう、必須にする
@@ -335,20 +405,63 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			expect(res.status).toBe(200);
 		});
 
-		test("休止日なら 409 と SEMINAR_DAY_CLOSED を返し、DB に入らない", async () => {
-			await insertDay(DAY, { status: "closed", closedReason: "大学祭" });
-			const { cookie, userId } = await signInWithProfile("teacher");
+		test("休止日にも 200 で入り、休止と理由はそのままで、枠も増えない", async () => {
+			await insertDay(DAY, {
+				status: "closed",
+				closedReason: "大学祭",
+				kinds: ["presentation"],
+			});
+			const { cookie } = await signInWithProfile("teacher");
 
 			const res = await request("POST", "/api/day-events", {
 				cookie,
 				body: createInput(),
 			});
 
+			expect(res.status).toBe(200);
+			const { id } = (await res.json()) as { id: string };
+			expect(await findDayEvent(id)).toMatchObject({ date: DAY });
+			expect(await findDays(DAY)).toEqual([
+				{ status: "closed", closedReason: "大学祭" },
+			]);
+			expect(await findSlots(DAY)).toHaveLength(1);
+		});
+
+		test("休止日に閉じない予定を入れても、その日の枠の予約は 409 と SLOT_NOT_RESERVABLE のまま", async () => {
+			const slotIds = await insertDay(DAY, {
+				status: "closed",
+				kinds: ["presentation"],
+			});
+			const { cookie } = await signInWithProfile("teacher");
+			const eventRes = await request("POST", "/api/day-events", {
+				cookie,
+				body: createInput({ isClosingSlots: false }),
+			});
+			expect(eventRes.status).toBe(200);
+
+			const res = await reserveAsStudent(idAt(slotIds, 0));
+
 			expect(res.status).toBe(409);
 			expect(await res.json()).toMatchObject({
-				error: { code: "SEMINAR_DAY_CLOSED" },
+				error: { code: "SLOT_NOT_RESERVABLE" },
 			});
-			expect(await countEventsBy(userId)).toBe(0);
+		});
+
+		test("その日の枠に無い夜の時間帯（18:40〜20:00）にも入れられる", async () => {
+			await insertDay(DAY, { kinds: ["presentation"] });
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await request("POST", "/api/day-events", {
+				cookie,
+				body: createInput({ startTime: "18:40", endTime: "20:00" }),
+			});
+
+			expect(res.status).toBe(200);
+			const { id } = (await res.json()) as { id: string };
+			expect(await findDayEvent(id)).toMatchObject({
+				startTime: "18:40:00",
+				endTime: "20:00:00",
+			});
 		});
 
 		test("今日より前の開催日なら 409 と SEMINAR_DAY_PAST を返し、DB に入らない", async () => {
@@ -367,7 +480,6 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			expect(await countEventsBy(userId)).toBe(0);
 		});
 
-		// 過去かは引数だけで決まるため、行が無いことより先に返す（休止・再開の API と同じ順）
 		test("今日より前で開催日の行も無い日なら、409 と SEMINAR_DAY_PAST を返す", async () => {
 			const { cookie } = await signInWithProfile("teacher");
 
@@ -382,18 +494,90 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			});
 		});
 
-		test("開催日の行が無い日なら 404 と SEMINAR_DAY_NOT_FOUND を返す", async () => {
-			const { cookie, userId } = await signInWithProfile("teacher");
+		test("開催日の行が無い先の金曜なら、開催日と時間割どおりの枠も一緒にできて、予定が入る", async () => {
+			const { cookie } = await signInWithProfile("teacher");
 
 			const res = await request("POST", "/api/day-events", {
 				cookie,
 				body: createInput({ date: NO_ROW_DAY }),
 			});
 
-			expect(res.status).toBe(404);
-			expect(await res.json()).toMatchObject({
-				error: { code: "SEMINAR_DAY_NOT_FOUND" },
+			expect(res.status).toBe(200);
+			const { id } = (await res.json()) as { id: string };
+			expect(await findDayEvent(id)).toMatchObject({
+				date: NO_ROW_DAY,
+				isClosingSlots: false,
 			});
+			expect(await findDays(NO_ROW_DAY)).toEqual([
+				{ status: "open", closedReason: null },
+			]);
+			await expectScheduledSlots(NO_ROW_DAY);
+		});
+
+		test("開催日の行が無い日に続けて2件入れても、開催日は1つ・枠は時間割どおりのままで、予定が2件になる", async () => {
+			const { cookie, userId } = await signInWithProfile("teacher");
+
+			for (const title of ["研究室会議", "教授会"]) {
+				const res = await request("POST", "/api/day-events", {
+					cookie,
+					body: createInput({ date: NO_ROW_DAY, title }),
+				});
+				expect(res.status).toBe(200);
+			}
+
+			expect(await findDays(NO_ROW_DAY)).toHaveLength(1);
+			await expectScheduledSlots(NO_ROW_DAY);
+			expect(await countEventsBy(userId)).toBe(2);
+		});
+
+		test("開催日の行が無い日に閉じない予定を入れると、できた空き枠を student が予約できる", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			const eventRes = await request("POST", "/api/day-events", {
+				cookie,
+				body: createInput({ date: NO_ROW_DAY, isClosingSlots: false }),
+			});
+			expect(eventRes.status).toBe(200);
+			const slot = (await findSlots(NO_ROW_DAY)).find(
+				({ kind }) => kind === "presentation",
+			);
+			if (!slot) {
+				throw new Error("発表の枠がありません");
+			}
+
+			const res = await reserveAsStudent(slot.id);
+
+			expect(res.status).toBe(200);
+		});
+
+		test("枠を変えてある開催日に入れても、枠は増えない", async () => {
+			await insertDay(DAY, { kinds: ["presentation", "break"] });
+			const { cookie } = await signInWithProfile("teacher");
+
+			const res = await request("POST", "/api/day-events", {
+				cookie,
+				body: createInput(),
+			});
+
+			expect(res.status).toBe(200);
+			expect(await findSlots(DAY)).toHaveLength(2);
+		});
+
+		test("今月を含めて14か月目の金曜なら 409 と SEMINAR_DAY_TOO_FAR を返し、開催日も予定もできない", async () => {
+			const tooFarDay = "2042-04-04";
+			// TEST_RANGE の外のため、前に失敗したときの残りをここで消す
+			await deleteSeminarDaysBetween(testUsers.db(), [tooFarDay, tooFarDay]);
+			const { cookie, userId } = await signInWithProfile("teacher");
+
+			const res = await request("POST", "/api/day-events", {
+				cookie,
+				body: createInput({ date: tooFarDay }),
+			});
+
+			expect(res.status).toBe(409);
+			expect(await res.json()).toMatchObject({
+				error: { code: "SEMINAR_DAY_TOO_FAR" },
+			});
+			expect(await findDays(tooFarDay)).toEqual([]);
 			expect(await countEventsBy(userId)).toBe(0);
 		});
 
@@ -514,7 +698,7 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			});
 		});
 
-		// 他人の予定の日付（過去・休止）を知らせないため、日の状態より先に権限を確かめる
+		// 休止日の予定も編集できるが、他人の予定は休止日でも変えられない
 		test("teacher がほかの teacher の休止日の予定を変えようとすると、403 と FORBIDDEN を返す", async () => {
 			await insertDay(DAY, { status: "closed" });
 			const authorId = await insertUser("森谷", null, "teacher");
@@ -627,8 +811,8 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			});
 		});
 
-		test("休止日の予定は、作成者でも 409 と SEMINAR_DAY_CLOSED を返し、DB は変わらない", async () => {
-			await insertDay(DAY, { status: "closed" });
+		test("休止日の予定も作成者が変えられ、休止と理由はそのまま", async () => {
+			await insertDay(DAY, { status: "closed", closedReason: "大学祭" });
 			const { cookie, userId } = await signInWithProfile("teacher");
 			const id = await insertDayEvent({
 				date: DAY,
@@ -642,11 +826,32 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 				body: updateInput(),
 			});
 
-			expect(res.status).toBe(409);
-			expect(await res.json()).toMatchObject({
-				error: { code: "SEMINAR_DAY_CLOSED" },
+			expect(res.status).toBe(200);
+			expect(await findDayEvent(id)).toMatchObject({ title: "教授会" });
+			expect(await findDays(DAY)).toEqual([
+				{ status: "closed", closedReason: "大学祭" },
+			]);
+		});
+
+		test("開催日の行が無かった先の日に入れた予定を、同じ人が続けて変えられる", async () => {
+			const { cookie } = await signInWithProfile("teacher");
+			const createRes = await request("POST", "/api/day-events", {
+				cookie,
+				body: createInput({ date: NO_ROW_DAY }),
 			});
-			expect(await findDayEvent(id)).toMatchObject({ title: "研究室会議" });
+			expect(createRes.status).toBe(200);
+			const { id } = (await createRes.json()) as { id: string };
+
+			const res = await request("PATCH", `/api/day-events/${id}`, {
+				cookie,
+				body: updateInput(),
+			});
+
+			expect(res.status).toBe(200);
+			expect(await findDayEvent(id)).toMatchObject({
+				date: NO_ROW_DAY,
+				title: "教授会",
+			});
 		});
 
 		test("今日より前の日の予定は、admin でも 409 と SEMINAR_DAY_PAST を返し、DB は変わらない", async () => {
@@ -992,7 +1197,8 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 
 			test("今日の、開始時刻を過ぎた枠に予約があると、id を送っていても 409 と DAY_EVENT_RESERVATION_STARTED を返し、予約は残る", async () => {
 				// 今は 12:00。1つ目の枠は開始後、2つ目は開始前
-				const slotIds = await insertDayWithSlots(TODAY, [
+				currentTimeSpy.mockReturnValue(NOW_ON_DAY);
+				const slotIds = await insertDayWithSlots(DAY, [
 					{
 						period: 2,
 						startTime: "11:50",
@@ -1015,7 +1221,6 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 				const res = await request("POST", "/api/day-events", {
 					cookie,
 					body: createInput({
-						date: TODAY,
 						startTime: "11:50",
 						endTime: "12:30",
 						isClosingSlots: true,
@@ -1055,29 +1260,19 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 				});
 			});
 
-			test("休止日なら、閉じる予定でも 409 と SEMINAR_DAY_CLOSED を返し、予約は消えない", async () => {
-				const slotIds = await insertDayWithFourSlots(DAY, "closed");
-				const { cookie, userId } = await signInWithProfile("teacher");
-				const reservationId = await insertReservation(
-					idAt(slotIds, 1),
-					await insertUser("山田", "B3"),
-				);
+			test("休止日でも、重なる枠に予約が無ければ閉じる予定が 200 で入り、休止のまま", async () => {
+				await insertDayWithFourSlots(DAY, "closed");
+				const { cookie } = await signInWithProfile("teacher");
 
 				const res = await request("POST", "/api/day-events", {
 					cookie,
-					body: createInput({
-						...CLOSING,
-						isClosingSlots: true,
-						cancelReservationIds: [reservationId],
-					}),
+					body: createInput({ ...CLOSING, isClosingSlots: true }),
 				});
 
-				expect(res.status).toBe(409);
-				expect(await res.json()).toMatchObject({
-					error: { code: "SEMINAR_DAY_CLOSED" },
-				});
-				expect(await countEventsBy(userId)).toBe(0);
-				expect(await isReservationExisting(reservationId)).toBe(true);
+				expect(res.status).toBe(200);
+				const { id } = (await res.json()) as { id: string };
+				expect(await findDayEvent(id)).toMatchObject({ isClosingSlots: true });
+				expect(await findDays(DAY)).toMatchObject([{ status: "closed" }]);
 			});
 
 			test("今日より前の開催日なら、閉じる予定でも 409 と SEMINAR_DAY_PAST を返し、予約は消えない", async () => {
@@ -1105,8 +1300,8 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 				expect(await isReservationExisting(reservationId)).toBe(true);
 			});
 
-			test("開催日の行が無い日なら、閉じる予定でも 404 と SEMINAR_DAY_NOT_FOUND を返す", async () => {
-				const { cookie, userId } = await signInWithProfile("teacher");
+			test("開催日の行が無い日なら、閉じる予定でも開催日と時間割どおりの枠ができ、閉じる予定として入る", async () => {
+				const { cookie } = await signInWithProfile("teacher");
 
 				const res = await request("POST", "/api/day-events", {
 					cookie,
@@ -1117,11 +1312,14 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 					}),
 				});
 
-				expect(res.status).toBe(404);
-				expect(await res.json()).toMatchObject({
-					error: { code: "SEMINAR_DAY_NOT_FOUND" },
+				expect(res.status).toBe(200);
+				const { id } = (await res.json()) as { id: string };
+				expect(await findDayEvent(id)).toMatchObject({
+					date: NO_ROW_DAY,
+					isClosingSlots: true,
 				});
-				expect(await countEventsBy(userId)).toBe(0);
+				expect(await findDays(NO_ROW_DAY)).toHaveLength(1);
+				await expectScheduledSlots(NO_ROW_DAY);
 			});
 		});
 
@@ -1170,6 +1368,24 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 					isClosingSlots: true,
 				});
 				expect(await isReservationExisting(reservationId)).toBe(false);
+			});
+
+			test("休止日の予定も、閉じる予定に変えられる", async () => {
+				await insertDayWithFourSlots(DAY, "closed");
+				const { cookie, userId } = await signInWithProfile("teacher");
+				const id = await insertDayEvent({
+					date: DAY,
+					authorId: userId,
+					...CLOSING,
+				});
+
+				const res = await request("PATCH", `/api/day-events/${id}`, {
+					cookie,
+					body: updateInput({ ...CLOSING, isClosingSlots: true }),
+				});
+
+				expect(res.status).toBe(200);
+				expect(await findDayEvent(id)).toMatchObject({ isClosingSlots: true });
 			});
 
 			test("閉じる予定の時間帯を広げ、広げた先の枠に予約があれば、409 で広げた先の予約の一覧を返す", async () => {

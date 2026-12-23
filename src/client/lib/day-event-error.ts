@@ -14,10 +14,8 @@ export function dayEventErrorMessage(error: unknown) {
 			return "この操作を行う権限がありません";
 		case API_ERROR_CODES.SEMINAR_DAY_PAST:
 			return "過去の日の予定は変更できません";
-		case API_ERROR_CODES.SEMINAR_DAY_CLOSED:
-			return "休講日の予定は変更できません";
-		case API_ERROR_CODES.SEMINAR_DAY_NOT_FOUND:
-			return "この日は開催日ではありません";
+		case API_ERROR_CODES.SEMINAR_DAY_TOO_FAR:
+			return "この日はまだ先のため、予定を入れられません";
 		case API_ERROR_CODES.DAY_EVENT_NOT_FOUND:
 			return "この予定はすでに削除されています";
 		case API_ERROR_CODES.DAY_EVENT_RESERVATION_STARTED:
