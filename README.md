@@ -277,8 +277,9 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 
 1. Actions の「Deploy」に待ちの実行があれば取り消し、実行中のものは終わるのを待つ。残っていると、戻したあとに動いて本番を上書きする。戻し終わるまで、Release の公開や「Deploy」のやり直しもしない
 2. `WRANGLER_SEND_METRICS=false bunx wrangler deployments list` を実行し、`Message` が戻したいコミットの SHA と同じバージョンの ID を調べる（直近10件だけが出る）。DB のマイグレーションは戻らないため、そのコードが今の DB で動くかも確かめる
+   - 同じ SHA のものが複数あるときは、バージョンの `Created` がいちばん新しいものを選ぶ。古いものは secret の値が違うことがある
    - 一覧に無いときや、`Message` に SHA が無くどのコミットか分からないときは、この方法では戻さない。main で変更を取り消し、新しい Release を作る
-3. `WRANGLER_SEND_METRICS=false bunx wrangler rollback <バージョン ID>` で戻す
+3. `WRANGLER_SEND_METRICS=false bunx wrangler rollback <バージョン ID>` で戻す。`The following secrets have changed` と確認が出たら、続けると secret も当時の値に戻る。今の値のまま使うなら続けずにやめ、main で変更を取り消して新しい Release を作る
 
 戻したあとで直したものを出すときは、main に直しを入れて新しい Release を作る。古い Release の「Deploy」をやり直しても、より新しい Release があるため失敗する。
 
