@@ -178,7 +178,7 @@ describe("GET /api/days（テスト用 DB）", () => {
 		});
 	});
 
-	// 実施済みの枠も埋まっている（過去の日に空きがあるように見せない）
+	// 実施済みの枠も埋まっているため、空きに数えない
 	test("done の予約がある枠も、空き枠の数に数えない", async () => {
 		const cookie = await signIn();
 		const slotIds = await insertDay("2032-03-05", {
