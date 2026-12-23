@@ -59,7 +59,8 @@ jobs:
           head=$(git rev-parse HEAD)
           tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')
           # リポジトリの取得のあとに公開された Release のタグは手元に無く、下の rev-parse が失敗するため、一覧のあとに取り直す
-          git fetch --quiet --tags origin
+          # checkout に認証情報を残させていない（persist-credentials: false）ため、gh を通して下の GH_TOKEN を使う。無いと、非公開のリポジトリでは失敗する
+          git -c credential.helper='!gh auth git-credential' fetch --quiet --tags origin
           for tag in $tags; do
             commit=$(git rev-parse "refs/tags/$tag^{commit}")
             if [ "$commit" != "$head" ] && git merge-base --is-ancestor "$commit" origin/main && git merge-base --is-ancestor "$head" "$commit"; then
