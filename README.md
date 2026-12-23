@@ -281,7 +281,7 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 
 本番は 2026-11-15 に作った。Cloudflare のアカウントや Neon のプロジェクトを移すなど、作り直すときは次の順に行う。
 
-1. **準備する**: main を最新にして `bun install` し、`WRANGLER_SEND_METRICS=false bunx wrangler login` と `bunx wrangler whoami` でアカウントを確かめる
+1. **準備する**: main を最新にして `bun install` し、`WRANGLER_SEND_METRICS=false bunx wrangler login` と `bunx wrangler whoami` でアカウントを確かめる。「[手でデプロイする](#手でデプロイする自動デプロイが使えないとき)」と同じく、main の最新のコミットの CI が成功していることと、Actions の「Deploy」に待ちや実行中の実行が残っていないことも確かめる（残っていると、手順3のあとに動いて本番が古いコードに戻ることがある）
 2. **本番 DB にマイグレーションを適用する**: 上の「本番 DB にマイグレーションを適用する」と同じ
 3. **secret を書いたファイルを作り、一緒にデプロイする**: `.dev.vars.first-deploy` に次の6つを `キー=値` の形で書く（`.gitignore` の対象なので git に入らない）。`wrangler.jsonc` の `secrets.required` があるため、secret が無いままデプロイすると失敗する
 
