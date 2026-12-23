@@ -276,7 +276,9 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
 次の順に行う。先に戻し先を選ぶと、待つ間に「Deploy」が新しいバージョンを出したとき、「1つ前」が変わってしまう。
 
 1. Actions の「Deploy」に待ちの実行があれば取り消し、実行中のものは終わるのを待つ。残っていると、戻したあとに動いて本番を上書きする。戻し終わるまで、Release の公開や「Deploy」のやり直しもしない
-2. 戻す先のバージョン ID を調べる。戻したい Release の「Deploy」の実行を Actions で開き、「デプロイ」のステップのログに出る `Current Version ID` を見る。`WRANGLER_SEND_METRICS=false bunx wrangler deployments list` に同じ ID があることも確かめる（この一覧にはコミットが出ないため、一覧だけでは、どのコードのバージョンか分からない。手でデプロイしたバージョンは Actions にログが無いので、一覧の作成日時で見分ける）。DB のマイグレーションは戻らないため、そのコードが今の DB で動くかを確かめる
+2. 戻す先のバージョン ID を調べる。DB のマイグレーションは戻らないため、そのコードが今の DB で動くかも確かめる
+   - Release からデプロイしたもの: その「Deploy」の実行を Actions で開き、「デプロイ」のステップのログに出る `Current Version ID` を見る
+   - 手でデプロイしたものと、90日たってログが消えたもの: `WRANGLER_SEND_METRICS=false bunx wrangler deployments list` の作成日時で見分ける（直近10件だけが出る。時刻は UTC で、日本時間より9時間遅い）
 3. `WRANGLER_SEND_METRICS=false bunx wrangler rollback <バージョン ID>` で戻す
 
 戻したあとで直したものを出すときは、main に直しを入れて新しい Release を作る。古い Release の「Deploy」をやり直しても、より新しい Release があるため失敗する。
