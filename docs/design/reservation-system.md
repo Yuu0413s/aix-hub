@@ -370,7 +370,7 @@ users ──< reservations >── slots >── seminarDays
 │   │   ├── services/                ロジック本体（テストの中心）
 │   │   │   ├── actor.ts             操作する人（役割と id）の型。誰が操作できるかの SQL の条件で使う
 │   │   │   ├── reservation.ts       予約・取消・「済」への更新と、予約できるか／取り消せるか／開始したかの SQL の条件
-│   │   │   ├── seminar-day.ts       開催日の作成（Cron）と、管理者による休止・再開・まとめての休止
+│   │   │   ├── seminar-day.ts       開催日と枠の作成（Cron と、行の無い日への予定の作成で使う）と、管理者による休止・再開・まとめての休止
 │   │   │   ├── academic-calendar.ts 学年暦の指示文と答えの形、答えの検証、休止の候補の絞り込みと理由、DB の今の状態との突き合わせ
 │   │   │   ├── slot.ts              管理者による枠の編集（種類を presentation から presentation 以外にしたら予約を削除）
 │   │   │   ├── user.ts              管理者向けの利用者一覧と役割の変更（最後の admin の保護、teacher にしたら学年と開始前の予約を削除）

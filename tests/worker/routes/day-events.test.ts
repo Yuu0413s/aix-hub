@@ -698,7 +698,7 @@ describe("日別の表の予定の API（テスト用 DB）", () => {
 			});
 		});
 
-		// 他人の予定の日付（過去・休止）を知らせないため、日の状態より先に権限を確かめる
+		// 休止日の予定も編集できるが、他人の予定は休止日でも変えられない
 		test("teacher がほかの teacher の休止日の予定を変えようとすると、403 と FORBIDDEN を返す", async () => {
 			await insertDay(DAY, { status: "closed" });
 			const authorId = await insertUser("森谷", null, "teacher");

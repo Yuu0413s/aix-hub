@@ -206,7 +206,7 @@ function determineClosingRejection(
 
 // 閉じる時間帯の予約を、了承済みのときだけ取り消す DELETE。了承済みなら、重なる枠に開始後・実施済みの予約は無く、
 // 残る予約はすべて cancelReservationIds にあると条件で決まっているため、開始前かどうかを別に確かめなくてよい。
-// isEditable は「予定を保存できる条件」（作成は開催日の条件に含まれるため無し、編集は予定を編集できるか）
+// isEditable は「予定を保存できる条件」（作成は、日付を batch の前に確かめ終えているため無し。編集は、予定を編集できるか）
 function deleteConfirmedReservations(
 	db: Db,
 	range: ClosingRange,

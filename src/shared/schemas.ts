@@ -248,7 +248,7 @@ export const dayEventCreateInputSchema = z
 	.refine(isTimeRangeOrdered)
 	.refine(isCancelIdsOnlyForClosing);
 
-// 編集で日付は変えられない（変えた先の日の行・休止・過去を確かめ直す処理が増えるため。2026-12-14, Issue #59 で決定）。
+// 編集で日付は変えられない（変えた先の日が過去・先すぎる日でないかを確かめ直し、行が無ければ開催日と枠も作る処理が増えるため。2026-12-14, Issue #59 で決定）。
 // date を送っても、黙って無視せず検証エラーにする（変わったと誤解させないため）
 export const dayEventUpdateInputSchema = z
 	.strictObject(dayEventValues)
