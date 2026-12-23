@@ -71,6 +71,10 @@ function reserverLabel(
 	if (closingEvents.length > 0) {
 		return `予約不可（${closingEvents.map((event) => event.title).join("・")}）`;
 	}
+	// isReservable が false かどうかでは決めない（teacher はいつも false で、これからの空き枠まで「受付終了」になるため）
+	if (slot.isStarted) {
+		return "受付終了";
+	}
 	return "空き";
 }
 
@@ -202,9 +206,9 @@ export function DaySlotTable({
 					const isPresentation = slot.kind === "presentation";
 					const isFree = isPresentation && slot.reservation === null;
 					const closingEvents = closingEventsBySlot[index] ?? [];
-					// 閉じた空き枠は、休憩などと同じく予約できない枠の見た目にする
-					const isFreeClosedByEvent =
-						isFree && !isClosed && closingEvents.length > 0;
+					// 閉じた空き枠と、開始時刻を過ぎた空き枠は、休憩などと同じく予約できない枠の見た目にする
+					const isFreeUnreservable =
+						isFree && !isClosed && (closingEvents.length > 0 || slot.isStarted);
 					const timeCellClass = `border border-line px-1 py-1 text-center tabular-nums ${isPresentation ? "" : "bg-surface-muted"}`;
 					// 上の行のセルにまとめられた行は null（その行には予定のセルを置かない）
 					const eventCell = eventCells[index];
@@ -222,7 +226,7 @@ export function DaySlotTable({
 							<td className={timeCellClass}>{slot.startTime}</td>
 							<td className={timeCellClass}>{slot.endTime}</td>
 							<td
-								className={`border border-line px-2 py-1 break-words ${isPresentation && !isFreeClosedByEvent ? "" : "bg-surface-muted text-fg-muted"} ${isFree ? "text-fg-muted" : ""}`}
+								className={`border border-line px-2 py-1 break-words ${isPresentation && !isFreeUnreservable ? "" : "bg-surface-muted text-fg-muted"} ${isFree ? "text-fg-muted" : ""}`}
 							>
 								<ReserverCell
 									slot={slot}

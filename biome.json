@@ -7,7 +7,7 @@
 	},
 	"files": {
 		"ignoreUnknown": false,
-		"includes": ["**", "!worker-configuration.d.ts", "!drizzle"]
+		"includes": ["**", "!worker-configuration.d.ts", "!drizzle", "!dev_plans"]
 	},
 	"formatter": {
 		"enabled": true,
