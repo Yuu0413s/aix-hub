@@ -289,7 +289,7 @@ users ──< reservations >── slots >── seminarDays
 |---|---|
 | `users` | better-auth + `role` / `grade` / `displayName` / `isEnrolled` |
 | `seminarDays` | `date` UNIQUE、`status`（open / closed）、`closedReason` |
-| `slots` | `period`（3〜6）、開始・終了時刻、`kind`。UNIQUE(seminarDayId, startTime)、CHECK(`startTime < endTime`) |
+| `slots` | `period`（3〜5。#65 より前に作った開催日には 6 もある）、開始・終了時刻、`kind`。UNIQUE(seminarDayId, startTime)、CHECK(`startTime < endTime`) |
 | `reservations` | `slotId` UNIQUE で二重予約を防ぐ。取消は物理削除。`status`（reserved / done）。ゲストの予約は `userId` が NULL で、`guestName`（名前）と `createdById`（入れた人）を持つ。CHECK で `userId` と `guestName` のどちらか一方だけ、`guestName` と `createdById` は両方あるか両方無いか |
 | `announcements` | 日付（`date`、金曜だけ。開催日の行には紐づけない）・書いた人（`authorId`）・本文（`body`）・表示期間（`displayFrom` / `displayUntil`、任意）。CHECK(`displayFrom <= displayUntil`)、CHECK(`date` が金曜) |
 | `dayEvents` | 日別の表の予定。開催日の行（`seminarDayId`）・開始と終了の時刻・タイトル・メモ（任意）・重なる枠を閉じるか（`isClosingSlots`、既定 false。#60）・入れた人（`authorId`）。CHECK(`startTime < endTime`) |
@@ -297,6 +297,8 @@ users ──< reservations >── slots >── seminarDays
 
 - 発表回数は列に持たず、`done` の予約の件数で出す
 - 時間割テンプレートはコード定数（`src/shared/schedule-template.ts`。GAS の `SCHEDULE` を移植）
+  - 5限の最後の発表（18:10〜18:30）までにし、そのあとの休憩と6限は作らない。6限があると予約が少ない日でも終わりが遅くなるため、先生の要望で外した（2026-12-23, Issue #65 で決定）
+  - 外したのは新しく作る開催日から。それより前に作った開催日の6限の枠と予約はそのまま残し、空いていれば予約もできる（同上）
 
 ## 7. API 設計
 
