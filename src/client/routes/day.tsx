@@ -219,7 +219,7 @@ export function DayPage() {
 		onDelete: openEventDeleteDialog,
 	};
 	// 表のセルと「枠の外の予定」を1回の計算で振り分ける（別々に計算すると、渡す枠がずれたときに、どちらにも出ない予定ができるため）。
-	// 表の行（枠）に重ならない予定は表には出ないため、表の上にまとめて出す（枠の時刻を変えたあとや枠の無い日に、予定が見えなくならないように）
+	// 表の行（枠）に重ならない予定は表には出ないため、表の上にまとめて出す（枠に無い時刻に入れた予定や、枠の時刻を変えたあと・枠の無い日の予定が、見えなくならないように）
 	const { cells: eventCells, outsideEvents } = data
 		? buildEventCells(data.slots, data.events)
 		: { cells: [], outsideEvents: [] };

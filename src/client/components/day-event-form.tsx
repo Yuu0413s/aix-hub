@@ -103,7 +103,7 @@ export function DayEventForm({
 			await refetchDay();
 			onDone();
 		},
-		// 失敗したときも取り直す。休止された・予定が消された・予約が入ったときに、古い表を見せ続けないため。
+		// 失敗したときも取り直す。予定が消された・予約が入ったときに、古い表を見せ続けないため。
 		// 取り直し終えてから確認ダイアログを開く（開いたときには、後ろの表が新しくなっている）
 		onError: async (error, cancelReservationIds) => {
 			await refetchDay();
