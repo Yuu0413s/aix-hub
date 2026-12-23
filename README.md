@@ -243,7 +243,12 @@ GitHub Actions が止まっているなど、自動デプロイが使えない�
 ```bash
 git switch main && git pull
 bun install
-git status --porcelain   # 何も出なければ次へ。何か出たら、コミットに無い変更が本番に出るので、片付けてからやり直す
+git status --porcelain
+```
+
+最後のコマンドで何も出ないことを確かめる。何か出たら、コミットに無い変更が本番に出るので、片付けてからやり直す。何も出なければデプロイする。
+
+```bash
 WRANGLER_SEND_METRICS=false bun run deploy --message "$(git rev-parse HEAD)"
 ```
 
