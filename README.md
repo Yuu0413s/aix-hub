@@ -190,10 +190,16 @@ GitHub Actions（`.github/workflows/ci.yml`）で push / PR 時に Lint・型チ
 
 | 止まったステップ | 本番の状態 | 対応 |
 |---|---|---|
-| main・CI・より新しい Release の確認 | 変わっていない | エラーの文に従う。CI を成功させたあとは「Re-run all jobs」でやり直す。main に無いコミットの Release は、Release とタグを消してから作り直す（残すと、次の「Generate release notes」が比べる相手を誤ることがある） |
+| main・CI・より新しい Release の確認 | 変わっていない | エラーの文に従う。main に無いコミットの Release は、Release とタグを消してから作り直す（残すと、次の「Generate release notes」が比べる相手を誤ることがある） |
+| 依存のインストール・本番ビルド | 変わっていない | ログに出た原因を直してからやり直す |
 | 本番 DB へのマイグレーションの適用 | コードは前のまま | Neon の production ブランチの状態を確かめ、原因を直してからやり直す |
 | デプロイ | コードは前のままのことが多い。DB は新しくなっている | ログに出た原因（secret の登録漏れ、API トークンの期限切れなど）を直してからやり直す |
 | 本番の動作確認 | 新しいコードが出ている | https://aix-hub.yuu0413.com/api/health/db を開いて確かめる。戻すなら「[戻すとき](#戻すとき)」 |
+
+やり直し方は、直したものによって変わる。「Re-run all jobs」は、その Release と同じコミットで動くため、main に入れた直しは反映されない。
+
+- CI の再実行で同じコミットが成功したときや、secret・API トークン・DB の状態だけを直したとき: 失敗した実行の「Re-run all jobs」を押す
+- コードやマイグレーションの SQL を直したとき: main に入れて、新しい Release を公開する
 
 3つ以上の Release を短い間隔で続けて公開すると、途中の Release は「より新しい Release がある」と失敗することがある。最後の Release が成功していれば問題ない。
 
@@ -226,11 +232,13 @@ GitHub Actions（`.github/workflows/ci.yml`）で push / PR 時に Lint・型チ
    | `CLOUDFLARE_ACCOUNT_ID` | `bunx wrangler whoami` の表の Account ID |
    | `DATABASE_URL` | Neon の production ブランチの接続文字列 |
 
-値が変わったとき（Neon のパスワードの変更、API トークンの作り直し、Cloudflare のアカウントの移動）は、そのキーの `gh secret set` をもう一度実行する。本番の `DATABASE_URL` は Cloudflare（Worker が使う）と GitHub（マイグレーションが使う）の2か所にあるため、変えるときは `WRANGLER_SEND_METRICS=false bunx wrangler secret put DATABASE_URL` も実行する。
+値が変わったとき（Neon のパスワードの変更やプロジェクトの移動、API トークンの作り直し、Cloudflare のアカウントの移動）は、そのキーの `gh secret set` をもう一度実行する。本番の `DATABASE_URL` は Cloudflare（Worker が使う）と GitHub（マイグレーションが使う）の2か所にあるため、変えるときは `WRANGLER_SEND_METRICS=false bunx wrangler secret put DATABASE_URL` も実行する。
 
 ### 手でデプロイする（自動デプロイが使えないとき）
 
 GitHub Actions が止まっているなど、自動デプロイが使えないときだけ行う。自動の確認が働かないので、main の最新のコミットの CI が成功していることを確かめてから行う。
+
+始める前に、Actions の「Deploy」に待ちの実行があれば取り消す。実行中のものは、マイグレーションやデプロイの途中で止まらないよう、取り消さずに終わるのを待つ。
 
 ```bash
 git switch main && git pull
@@ -246,6 +254,8 @@ WRANGLER_SEND_METRICS=false bun run deploy
 | `src/worker/env.ts` の `Bindings` に秘密の値のキーが増えた | `wrangler.jsonc` の `secrets.required` にもキーがあることを確かめ、`wrangler secret put <キー>` で本番の値を登録する（登録していないとデプロイが失敗する。`wrangler.jsonc` の `vars` にある秘密でない値は、デプロイで一緒に出るため登録しない） |
 
 デプロイ後、https://aix-hub.yuu0413.com/api/health/db が `{"status":"ok"}` を返し、ログインできることを確かめる。
+
+自動デプロイが使えるようになったら、ほかの実行をやり直す前に、手でデプロイしたコミット（またはそれより新しい main のコミット）の Release を公開する。「より新しい Release が無いか」の確認は Release どうしでしか比べないため、公開しないと、古い Release の実行が動いたときに本番が古いコードに戻る。
 
 ### 本番 DB にマイグレーションを適用する
 
@@ -300,3 +310,4 @@ Neon の SQL Editor（Branch は production）で `SELECT count(*) FROM drizzle.
    | ログに「〜が未設定です」 | 手順3のファイルに書いた値が空 |
 
 6. **最初の admin を作る**: 「[最初の admin を作る](#最初の-admin-を作る)」と同じ手順を、production ブランチに対して行う
+7. **GitHub に登録した値を新しくする**: 次の Release を公開する前に、「[自動デプロイの準備](#自動デプロイの準備最初の1回だけ)」の手順3で、変わった値を登録し直す（Neon を移したら `DATABASE_URL`。Cloudflare のアカウントを移したら、手順2で API トークンも作り直して残りの2つ）。忘れると、次の Release のマイグレーションが古い DB に適用され、新しい DB を読む本番のコードがエラーになることがある

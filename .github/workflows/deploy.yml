@@ -47,7 +47,7 @@ jobs:
         run: |
           count=$(gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)" --branch main --event push --status success --json databaseId --jq length)
           if [ "$count" -eq 0 ]; then
-            echo "::error::このコミットの main の CI が成功していません。CI を成功させてから、この実行を Re-run all jobs でやり直してください"
+            echo "::error::このコミットの main の CI が成功していません。CI の再実行で成功したら、この実行を Re-run all jobs でやり直してください。コードの修正が必要なら、main に入れて新しい Release を公開してください"
             exit 1
           fi
         env:

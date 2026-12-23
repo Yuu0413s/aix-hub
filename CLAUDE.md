@@ -69,5 +69,6 @@
 - 秘密情報は `.dev.vars` に置く（`.env` は使わない）。`.dev.vars.example` のみ git 管理する
 - Worker の環境変数の型は `src/worker/env.ts` の `Bindings` に追加する。
   クライアントが `AppType` 経由で Worker のコードを型参照するため、グローバルな `Env`（`worker-configuration.d.ts`）には依存させない
+- 秘密の値のキーを増やすときは、`wrangler.jsonc` の `secrets.required` にも足して `bun run cf-typegen` を実行する（無いキーは `.dev.vars` に書いてもローカルで読み込まれず、本番の登録漏れも検出できない）
 - tsconfig はブラウザ用（app）/ Worker 用（worker）/ 設定ファイル用（node）/ テスト用（test）に分かれている。DOM と Workers のグローバル型が衝突するため
 - wrangler コマンドを非対話で実行するときは `WRANGLER_SEND_METRICS=false` を付ける（メトリクス確認プロンプトで止まることがある）
